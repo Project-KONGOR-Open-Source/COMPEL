@@ -202,6 +202,14 @@ public sealed class ManagerArgumentsTests
 
         string[] flags = arguments.Where(argument => argument.StartsWith('-')).ToArray();
 
-        await Assert.That(string.Join(' ', flags)).IsEqualTo("-manager -noconfig -mod -config -execute -masterserver -ascensionserver");
+        await Assert.That(string.Join(' ', flags)).IsEqualTo("-manager -noconfig -mod -config -execute -masterserver -ascensionserver -controlplane");
+    }
+
+    [Test]
+    public async Task The_Control_Plane_Is_Always_Passed_Last()
+    {
+        string[] arguments = Build();
+
+        await Assert.That(arguments[^1]).IsEqualTo("-controlplane");
     }
 }
