@@ -175,7 +175,8 @@ builder.Services.AddHealthChecks()
 // The Options Validation Failure Is Caught Here And Reported As A Clean Message, Matching How The Configuration-Load Path Above Reports Problems Rather Than Surfacing As A Host Startup Crash
 try
 {
-    WebApplication application = builder.Build();
+    // Disposed Last, Once Everything Has Ended
+    await using WebApplication application = builder.Build();
 
     // Trigger The Configured Options Validation Before The Host Starts, So A Configuration Problem Is Reported By The Handler Below Instead Of Being Logged As A Host Startup Failure With A Stack Trace
     _ = application.Services.GetRequiredService<IOptions<MatchServerManagerOptions>>().Value;
@@ -187,18 +188,24 @@ try
 
     bool masterServerReachable;
 
+    // Linux Can Deliver One Signal Twice, With Both Handlers Running At Once, So Whatever A Stop Handler Does Once Is Guarded By This Flag
+    int stopRequested = 0;
+
     // The Stop Signals Cancel The Wait Here; The Registrations End With It, So The Host's Own Handling Applies Once It Runs; A Stop Signal That Lands After The Last Request Succeeded Still Counts, So It Is Checked Before COMPEL Starts
     using (CancellationTokenSource waitCancellation = new ())
     {
         void CancelWait(PosixSignalContext context)
         {
             context.Cancel = true;
-            waitCancellation.Cancel();
+
+            if (Interlocked.Exchange(ref stopRequested, 1) is 0)
+                waitCancellation.Cancel();
         }
 
         using PosixSignalRegistration interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, CancelWait);
         using PosixSignalRegistration quit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, CancelWait);
         using PosixSignalRegistration terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, CancelWait);
+        using PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, CancelWait);
 
         masterServerReachable = await MasterServerProbe.WaitUntilReachable(masterServerClient, configuration.MasterServer.Value, Task.Delay, (attempt, delay) =>
         {
@@ -220,15 +227,54 @@ try
 
     logger.Log(LogCategory.Initialise, $@"Master Server ""{configuration.MasterServer.Value}"" Is Reachable");
 
-    // Released Explicitly On A Graceful Shutdown; A Crash Or A Forced Kill Still Releases The Underlying File Handle At The Operating-System Level
-    application.Lifetime.ApplicationStopping.Register(() => singleInstanceGuard.Dispose());
-
     application.MapHealthChecks("/health");
     application.MapHealthChecks("/alive", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("live") });
 
     application.MapControlPlaneEndpoints();
 
-    application.Run();
+    // Resolved Before The Host Starts, So The End After Its Stop Can Tell A Stop From A Fault
+    MatchServerManagerSupervisor supervisor = application.Services.GetRequiredService<MatchServerManagerSupervisor>();
+    BackgroundService[] backgroundServices = [.. application.Services.GetServices<IHostedService>().OfType<BackgroundService>()];
+
+    // A Closed Window Or Terminal Stops COMPEL As The Host's Own Stop Signals Do; Like Theirs, This Registration Lasts Until Everything Has Ended
+    using PosixSignalRegistration hostHangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, context =>
+    {
+        context.Cancel = true;
+
+        if (Interlocked.Exchange(ref stopRequested, 1) is 0)
+            application.Lifetime.StopApplication();
+    });
+
+    await application.StartAsync();
+
+    // The Host's Stop Throws The Exception Of A Hosted Service That Faulted, Which The Handlers Below Would Take For A Start-Up Failure, So The Wait Has A Handler Of Its Own
+    bool waitThrew = false;
+
+    try
+    {
+        await application.WaitForShutdownAsync();
+    }
+
+    catch (Exception exception)
+    {
+        waitThrew = true;
+
+        logger.Log(LogCategory.Host, $"The Host Failed While Stopping :: {exception.GetType().Name} :: {exception.Message}");
+    }
+
+    // After A Fault, The Match Server Manager And Its Match Servers Keep Running, As After Any Crash
+    if (HostEnd.EndsEverything(waitThrew, backgroundServices.Any(service => service.ExecuteTask is { IsFaulted: true })))
+    {
+        await supervisor.EndEverything();
+
+        // Released Only Once Everything Has Ended; A Crash Or A Forced Kill Still Releases The Underlying File Handle At The Operating-System Level
+        singleInstanceGuard.Dispose();
+    }
+
+    else
+    {
+        logger.Log(LogCategory.Host, "COMPEL Is Ending After A Failure And Leaves The Match Server Manager And Its Match Servers Running");
+    }
 }
 
 catch (IOException exception)

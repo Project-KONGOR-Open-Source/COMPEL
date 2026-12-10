@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies the command line built for the match server manager: the flag set the legacy COMPEL relied on, the new re-authentication frequency, the upper-casing of the server location, and the quoting the "-execute" payload requires to survive on both platforms.
+///     Verifies the command line built for the match server manager: the flag set the legacy COMPEL relied on, the new re-authentication frequency, the upper-casing of the server location, the quoting the "-execute" payload requires to survive on both platforms, and the surviving match servers passed on.
 /// </summary>
 public sealed class ManagerArgumentsTests
 {
@@ -21,11 +21,11 @@ public sealed class ManagerArgumentsTests
 
     private static string ArtefactsDirectory => Path.Combine(Path.GetTempPath(), OperatingSystem.IsWindows() ? "HON" : ".HON");
 
-    private static string[] Build()
+    private static string[] Build(params int[] survivors)
     {
         MatchServerManagerOptions options = SampleOptions();
 
-        return ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory);
+        return ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, survivors);
     }
 
     [Test]
@@ -96,7 +96,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.Location = "eu";
 
-        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory));
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
 
         await Assert.That(joined.Contains("Set svr_location EU")).IsTrue();
     }
@@ -123,7 +123,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.ServerNamePrefix = "My Server Name";
 
-        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory));
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
 
         using (Assert.Multiple())
         {
@@ -138,7 +138,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.Password = @"abc\";
 
-        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory);
+        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []);
         string payload = arguments[Array.IndexOf(arguments, "-execute") + 1];
 
         using (Assert.Multiple())
@@ -180,7 +180,7 @@ public sealed class ManagerArgumentsTests
         options.RuntimeArtefactsPath = runtime;
 
         string directory = new ArtefactsLocator(Options.Create(options)).ArtefactsDirectory;
-        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", directory);
+        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", directory, []);
 
         await Assert.That(arguments[Array.IndexOf(arguments, "-config") + 1]).IsEqualTo('"' + expected + '"');
     }
@@ -190,7 +190,7 @@ public sealed class ManagerArgumentsTests
     {
         MatchServerManagerOptions options = SampleOptions();
 
-        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory + Path.DirectorySeparatorChar);
+        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory + Path.DirectorySeparatorChar, []);
 
         await Assert.That(arguments[Array.IndexOf(arguments, "-config") + 1]).IsEqualTo('"' + ArtefactsDirectory + '"');
     }
@@ -198,11 +198,11 @@ public sealed class ManagerArgumentsTests
     [Test]
     public async Task The_Directory_Arguments_Come_Before_Execute()
     {
-        string[] arguments = Build();
+        string[] arguments = Build(101, 202);
 
         string[] flags = arguments.Where(argument => argument.StartsWith('-')).ToArray();
 
-        await Assert.That(string.Join(' ', flags)).IsEqualTo("-manager -noconfig -mod -config -execute -masterserver -ascensionserver -controlplane");
+        await Assert.That(string.Join(' ', flags)).IsEqualTo("-manager -noconfig -mod -config -execute -masterserver -ascensionserver -survivors -controlplane");
     }
 
     [Test]
@@ -211,5 +211,33 @@ public sealed class ManagerArgumentsTests
         string[] arguments = Build();
 
         await Assert.That(arguments[^1]).IsEqualTo("-controlplane");
+    }
+
+    [Test]
+    public async Task The_Survivors_Are_Passed_Before_The_Control_Plane()
+    {
+        string[] arguments = Build(101, 202);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(arguments[^3]).IsEqualTo("-survivors");
+            await Assert.That(arguments[^1]).IsEqualTo("-controlplane");
+        }
+    }
+
+    [Test]
+    public async Task No_Survivors_Pass_No_Switch()
+    {
+        string[] arguments = Build();
+
+        await Assert.That(arguments.Contains("-survivors")).IsFalse();
+    }
+
+    [Test]
+    public async Task The_Survivors_Are_Joined_With_Commas()
+    {
+        string[] arguments = Build(101, 202, 303);
+
+        await Assert.That(arguments[Array.IndexOf(arguments, "-survivors") + 1]).IsEqualTo("101,202,303");
     }
 }

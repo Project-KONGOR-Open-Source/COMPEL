@@ -37,6 +37,7 @@ public static class LogCategory
             nameof(DistributionSynchronisationService) => Synchronise,
             nameof(MatchServerManagerSupervisor)       => Executable,
             nameof(AddressResolver)                    => Executable,
+            nameof(InstallationProcesses)              => Executable,
             nameof(UDPProxyService)                    => Proxy,
             nameof(UDPPingResponder)                   => Ping,
             nameof(MaintenanceService)                 => Maintenance,

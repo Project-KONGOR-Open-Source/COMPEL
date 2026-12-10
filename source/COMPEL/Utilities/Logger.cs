@@ -32,7 +32,9 @@ public sealed class Logger
 
         lock (FileLock)
         {
-            Console.WriteLine(entry);
+            // Once Its Terminal Has Hung Up, Linux Fails Every Terminal Write, While The Log File Still Takes The Entry
+            try { Console.WriteLine(entry); }
+            catch (IOException) { }
 
             try
             {

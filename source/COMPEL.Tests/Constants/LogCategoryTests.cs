@@ -27,6 +27,12 @@ public sealed class LogCategoryTests
     }
 
     [Test]
+    public async Task The_Installation_Processes_Resolve_To_The_Executable_Category()
+    {
+        await Assert.That(LogCategory.Resolve(typeof(InstallationProcesses).FullName ?? string.Empty)).IsEqualTo(LogCategory.Executable);
+    }
+
+    [Test]
     public async Task The_Hosting_Lifetime_Resolves_To_The_Initialise_Category()
     {
         await Assert.That(LogCategory.Resolve("Microsoft.Hosting.Lifetime")).IsEqualTo(LogCategory.Initialise);
