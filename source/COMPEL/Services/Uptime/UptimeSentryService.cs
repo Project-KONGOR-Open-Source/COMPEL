@@ -2,13 +2,16 @@ namespace COMPEL.Services.Uptime;
 
 /// <summary>
 ///     Keeps COMPEL running. Running COMPEL's executable starts this service, which starts COMPEL itself as its child, in the same terminal, and starts it again after any end that was not deliberate.
-///     Whenever the service ends, it first ends every process still running from the installation COMPEL last reported.
-///     It has no settings and no output but one line each time it starts COMPEL again.
+///     Whenever the service ends, it first ends every process still running from the installation COMPEL last reported, unless the last COMPEL was refused because another COMPEL holds that installation.
+///     It has no settings and no output but one line each time it starts COMPEL again, and one if it cannot.
 /// </summary>
 internal static class UptimeSentryService
 {
     // On Linux This Lets COMPEL End Everything Itself After A Hang-Up; On Windows COMPEL Has Already Ended By The Time The Service Hears Of A Closed Window, And The Kill And The Sweep Fit Within The Few Seconds Windows Gives A Closing Process
     private static readonly TimeSpan HangUpWait = TimeSpan.FromSeconds(3);
+
+    // Opens No Session, So The Log File Is Only Created Or Written When The Service Has A Line To Add
+    private static readonly Logger ServiceLogger = new (Path.Combine(AppContext.BaseDirectory, DeploymentManifest.LogFileName), opensSession: false);
 
     private static readonly Lock Gate = new ();
 
@@ -34,7 +37,7 @@ internal static class UptimeSentryService
     private static extern int SendSignal(int processID, int signal);
 
     /// <summary>
-    ///     Starts COMPEL with the service's own arguments, and starts it again after each end that was neither deliberate nor followed by a stop, then ends the installation's processes and returns zero.
+    ///     Starts COMPEL with the service's own arguments, and starts it again after each end that was neither deliberate nor followed by a stop, then ends the installation's processes, unless another COMPEL holds the installation, and returns zero.
     ///     A closed window or terminal runs the same end inside its handler, after which Windows ends the service itself.
     /// </summary>
     public static int Run(string[] arguments)
@@ -67,7 +70,7 @@ internal static class UptimeSentryService
         return 0;
     }
 
-    // Starts COMPEL Unless The Service Has Been Told To Stop, And Waits For Its End; Returns NULL When It Was Not Started
+    // Starts COMPEL Unless The Service Has Been Told To Stop, And Waits For Its End; Returns NULL When It Was Not Started, After Which The Service Ends As After A Stop
     private static (int ExitCode, TimeSpan RanFor)? RunCOMPEL(string[] arguments, int? previousExitCode)
     {
         // Each COMPEL Gets A Pipe Of Its Own, Whose End It Finds In Its Environment
@@ -95,14 +98,31 @@ internal static class UptimeSentryService
             if (IsToldToStop)
                 return null;
 
-            // Written Before The Start, So It Never Meets The New COMPEL's Own Writes To The Log File
+            // Written Before The Start, So It Never Meets The New COMPEL's Own Writes To The Log File, Whose First One Fails COMPEL's Start If The Two Collide
             if (previousExitCode is int exitCode)
-                new Logger(Path.Combine(AppContext.BaseDirectory, DeploymentManifest.LogFileName), opensSession: false).Log(LogCategory.Sentry, $"The Uptime Sentry Service Started COMPEL Again After It Ended With Exit Code {exitCode}");
+                ServiceLogger.Log(LogCategory.Sentry, $"The Uptime Sentry Service Started COMPEL Again After It Ended With Exit Code {exitCode}");
 
-            started = Process.Start(startInfo) ?? throw new InvalidOperationException("COMPEL Could Not Be Started");
+            try
+            {
+                started = Process.Start(startInfo) ?? throw new InvalidOperationException("No Process Was Started");
+            }
+
+            catch (Exception exception)
+            {
+                ServiceLogger.Log(LogCategory.Sentry, $"The Uptime Sentry Service Could Not Start COMPEL: {exception.Message}");
+
+                return null;
+            }
 
             compel?.Dispose();
             compel = started;
+
+            // A Stop Marked While COMPEL Was Starting Can Have Come Before COMPEL Could Hear Of It, So The New COMPEL Is Ended Here, Before It Has Launched Anything
+            if (IsToldToStop)
+            {
+                try { started.Kill(entireProcessTree: true); }
+                catch (Exception) { }
+            }
         }
 
         Stopwatch running = Stopwatch.StartNew();
@@ -198,14 +218,22 @@ internal static class UptimeSentryService
             lock (Gate)
                 current = compel;
 
-            if (current is not null && current.WaitForExit(HangUpWait) is false)
+            bool sweeps = true;
+
+            if (current is not null)
             {
-                // Whatever The Kill Meets, Such As COMPEL Ending Meanwhile, The Sweep Still Runs
-                try { current.Kill(entireProcessTree: true); }
-                catch (Exception) { }
+                if (current.WaitForExit(HangUpWait))
+                    sweeps = SentryDecision.SweepsAfter(current.ExitCode);
+
+                else
+                {
+                    // Whatever The Kill Meets, Such As COMPEL Ending Meanwhile, The Sweep Still Runs
+                    try { current.Kill(entireProcessTree: true); }
+                    catch (Exception) { }
+                }
             }
 
-            if (managerExecutablePath is string path)
+            if (sweeps && managerExecutablePath is string path)
                 new InstallationProcesses(path, NullLogger<InstallationProcesses>.Instance).KillAll();
         }
 

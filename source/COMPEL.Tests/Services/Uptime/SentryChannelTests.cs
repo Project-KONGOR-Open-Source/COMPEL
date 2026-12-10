@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Uptime;
 
 /// <summary>
-///     Verifies that COMPEL's reports reach the uptime sentry service over the pipe whose handle the service passes in the environment, and that a service that has gone leaves COMPEL running.
+///     Verifies that COMPEL's reports reach the uptime sentry service over the pipe whose handle the service passes in the environment, that COMPEL's end of it is not inherited by the processes COMPEL starts, and that a service that has gone leaves COMPEL running.
 ///     The tests set a variable of the whole test process, so they never run at the same time.
 /// </summary>
 public sealed class SentryChannelTests
@@ -56,5 +56,57 @@ public sealed class SentryChannelTests
             channel.ReportManager(Manager);
             channel.ReportManager(Manager);
         }).ThrowsNothing();
+    }
+
+    [Test]
+    [NotInParallel(SentryChannel.EnvironmentVariable)]
+    public async Task The_Opened_Pipe_Is_Not_Inherited_By_The_Processes_COMPEL_Starts()
+    {
+        using AnonymousPipeServerStream service = new (PipeDirection.In, HandleInheritability.Inheritable);
+
+        string handle = service.GetClientHandleAsString();
+
+        Environment.SetEnvironmentVariable(SentryChannel.EnvironmentVariable, handle);
+
+        bool inheritableBeforeOpening = IsInheritable(handle);
+
+        using SentryChannel channel = SentryChannel.OpenFromEnvironment() ?? throw new InvalidOperationException("The Channel Was Not Opened");
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(inheritableBeforeOpening).IsTrue();
+            await Assert.That(IsInheritable(handle)).IsFalse();
+        }
+    }
+
+    private const uint HandleFlagInherit = 1;
+
+    private const int GetDescriptorFlags = 1;
+
+    private const int CloseOnExecute = 1;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetHandleInformation(nint handle, out uint flags);
+
+    [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+    private static extern int ControlFile(int descriptor, int command, int argument);
+
+    // Reads The Flag By Which Each System Decides Whether A Process Started Afterwards Gets A Copy Of The Handle
+    private static bool IsInheritable(string handle)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (GetHandleInformation(nint.Parse(handle), out uint flags) is false)
+                throw new IOException($"The Handle's Flags Could Not Be Read :: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}");
+
+            return (flags & HandleFlagInherit) is not 0;
+        }
+
+        int descriptorFlags = ControlFile(int.Parse(handle), GetDescriptorFlags, 0);
+
+        if (descriptorFlags is -1)
+            throw new IOException($"The Descriptor's Flags Could Not Be Read :: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}");
+
+        return (descriptorFlags & CloseOnExecute) is 0;
     }
 }

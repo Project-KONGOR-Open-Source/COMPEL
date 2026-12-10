@@ -111,7 +111,8 @@ if (SingleInstanceGuard.TryAcquire(lockFilePath, out SingleInstanceGuard singleI
 {
     logger.Log(LogCategory.Guard, "Another COMPEL Instance Is Already Running Against This Installation");
 
-    return ExitCodes.DeliberateEnd;
+    // Tells The Uptime Sentry Service To End Without Ending The Installation's Processes, Which Are The Other COMPEL's
+    return ExitCodes.InstallationHeldElsewhere;
 }
 
 string managerExecutablePath = Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName);
@@ -211,8 +212,6 @@ try
     // This Runs After The Options Validation, Which Guarantees The Setting Forms A Valid Address
     using HttpClient masterServerClient = new () { Timeout = TimeSpan.FromSeconds(5) };
 
-    bool masterServerReachable;
-
     // Linux Can Deliver One Signal Twice, With Both Handlers Running At Once, So Whatever A Stop Handler Does Once Is Guarded By A Flag
     // The Wait And The Host Have One Each, So A Handler Of The Wait That Runs Late Cannot Swallow A Stop Of The Host
     int waitStopRequested = 0;
@@ -229,23 +228,36 @@ try
             waitCancellation.Cancel();
     }
 
-    // The Stop Signals Cancel The Wait Here; The Registrations End With It, So The Host's Own Handling Applies Once It Runs
-    using (PosixSignalRegistration interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, CancelWait))
-    using (PosixSignalRegistration quit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, CancelWait))
-    using (PosixSignalRegistration terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, CancelWait))
-    using (PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, CancelWait))
-    {
-        masterServerReachable = await MasterServerProbe.WaitUntilReachable(masterServerClient, configuration.MasterServer.Value, Task.Delay, (attempt, delay) =>
-        {
-            logger.Log(LogCategory.Initialise, $@"The Master Server At ""{MasterServerProbe.HealthAddress(configuration.MasterServer.Value)}"" Is Not Reachable Yet; Trying Again In {delay.TotalSeconds} Second(s)");
+    // The Stop Signals Cancel The Wait Here; The Registrations End When COMPEL Goes On To Start Its Host, So The Host's Own Handling Applies Once It Runs
+    // After A Stop They Last Until COMPEL Has Ended, So A Second Stop, Such As The One The Uptime Sentry Service Passes On, Cannot End It First
+    PosixSignalRegistration[] waitRegistrations =
+    [
+        PosixSignalRegistration.Create(PosixSignal.SIGINT, CancelWait),
+        PosixSignalRegistration.Create(PosixSignal.SIGQUIT, CancelWait),
+        PosixSignalRegistration.Create(PosixSignal.SIGTERM, CancelWait),
+        PosixSignalRegistration.Create(PosixSignal.SIGHUP, CancelWait)
+    ];
 
-            if (attempt is 0)
-                logger.Log(LogCategory.Initialise, @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
-        }, waitCancellation.Token);
+    bool masterServerReachable = await MasterServerProbe.WaitUntilReachable(masterServerClient, configuration.MasterServer.Value, Task.Delay, (attempt, delay) =>
+    {
+        logger.Log(LogCategory.Initialise, $@"The Master Server At ""{MasterServerProbe.HealthAddress(configuration.MasterServer.Value)}"" Is Not Reachable Yet; Trying Again In {delay.TotalSeconds} Second(s)");
+
+        if (attempt is 0)
+            logger.Log(LogCategory.Initialise, @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
+    }, waitCancellation.Token);
+
+    bool stoppedWhileWaiting = masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0;
+
+    if (stoppedWhileWaiting is false)
+    {
+        foreach (PosixSignalRegistration registration in waitRegistrations)
+            registration.Dispose();
+
+        // A Stop Signal That Lands After The Last Request Succeeded Still Counts, So The Flag Is Read Again Once The Registrations Have Ended
+        stoppedWhileWaiting = Volatile.Read(ref waitStopRequested) is not 0;
     }
 
-    // A Stop Signal That Lands After The Last Request Succeeded Still Counts, So The Flag Is Read Once The Registrations Have Ended
-    if (masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0)
+    if (stoppedWhileWaiting)
     {
         singleInstanceGuard.Dispose();
 

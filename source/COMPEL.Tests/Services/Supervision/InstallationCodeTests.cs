@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>

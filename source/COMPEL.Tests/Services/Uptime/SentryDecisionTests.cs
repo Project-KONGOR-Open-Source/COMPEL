@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Uptime;
 
 /// <summary>
-///     Verifies when the uptime sentry service starts COMPEL again, and how long it waits before it does.
+///     Verifies when the uptime sentry service starts COMPEL again, how long it waits before it does, and when it ends the installation's processes as it ends itself.
 /// </summary>
 public sealed class SentryDecisionTests
 {
@@ -33,12 +33,35 @@ public sealed class SentryDecisionTests
     public async Task Told_To_Stop_Never_Restarts_Whatever_The_Code()
     {
         // Windows Ends COMPEL With "STATUS_CONTROL_C_EXIT" When Its Window Closes
-        int[] exitCodes = [ 0, 1, ExitCodes.DeliberateEnd, 134, 137, unchecked((int) 0xC000013A) ];
+        int[] exitCodes = [ 0, 1, ExitCodes.DeliberateEnd, ExitCodes.InstallationHeldElsewhere, 134, 137, unchecked((int) 0xC000013A) ];
 
         using (Assert.Multiple())
         {
             foreach (int exitCode in exitCodes)
                 await Assert.That(SentryDecision.Decide(exitCode, toldToStop: true, SoonAfterItsStart, TimeSpan.Zero).Outcome).IsEqualTo(SentryOutcome.End);
+        }
+    }
+
+    [Test]
+    public async Task A_Start_Refused_By_The_Lock_Ends_The_Service_Without_A_Sweep()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(SentryDecision.Decide(ExitCodes.InstallationHeldElsewhere, toldToStop: false, SoonAfterItsStart, TimeSpan.FromSeconds(2)).Outcome).IsEqualTo(SentryOutcome.End);
+            await Assert.That(SentryDecision.Decide(ExitCodes.InstallationHeldElsewhere, toldToStop: true, SoonAfterItsStart, TimeSpan.FromSeconds(2)).Outcome).IsEqualTo(SentryOutcome.End);
+            await Assert.That(SentryDecision.SweepsAfter(ExitCodes.InstallationHeldElsewhere)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task Every_Other_End_Sweeps_The_Installation()
+    {
+        int[] exitCodes = [ 0, 1, ExitCodes.DeliberateEnd, 134, 137, unchecked((int) 0xC000013A) ];
+
+        using (Assert.Multiple())
+        {
+            foreach (int exitCode in exitCodes)
+                await Assert.That(SentryDecision.SweepsAfter(exitCode)).IsTrue();
         }
     }
 
