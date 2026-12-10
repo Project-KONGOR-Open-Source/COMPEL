@@ -2,7 +2,7 @@ namespace COMPEL.Services.ContentBroker;
 
 /// <summary>
 ///     Keeps the local match server distribution synchronised with the CDN.
-///     On startup it performs an initial synchronisation (retried with backoff, or skipped if a local copy already exists, or skipped entirely when <see cref="CDNOptions.Synchronisation"/> is disabled) and exposes <see cref="SynchroniseNow"/> for the control plane to trigger a re-synchronisation on demand.
+///     On startup it performs an initial synchronisation (retried with backoff, or skipped if a local copy already exists, or skipped entirely when <see cref="CDNOptions.Synchronisation"/> is disabled) and exposes <see cref="SynchroniseNow"/> for the management interface to trigger a re-synchronisation on demand.
 ///     The supervisor awaits <see cref="WaitUntilReady"/> before launching the match server manager.
 /// </summary>
 public sealed class DistributionSynchronisationService : BackgroundService
@@ -75,7 +75,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // The Initial Synchronisation Can Be Disabled For Development And Testing; The Existing Local Distribution Is Used, And On-Demand Synchronisation Via The Control Plane Still Works
+        // The Initial Synchronisation Can Be Disabled For Development And Testing; The Existing Local Distribution Is Used, And On-Demand Synchronisation Via The Management Interface Still Works
         if (options.Synchronisation is false)
         {
             logger.LogInformation("SKIP: Synchronisation Skipped (Manual Override)");
@@ -166,7 +166,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
             catch (OperationCanceledException) { return; }
         }
 
-        // Remain Alive So The Control Plane Can Resolve This Singleton For On-Demand Synchronisations And Status Reporting
+        // Remain Alive So The Management Interface Can Resolve This Singleton For On-Demand Synchronisations And Status Reporting
         try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
     }
@@ -255,7 +255,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
     }
 
     /// <summary>
-    ///     Synchronises in the background, for the control plane. The synchronisation counts as in progress from this call until it ends, whether it succeeds or fails.
+    ///     Synchronises in the background, for the management interface. The synchronisation counts as in progress from this call until it ends, whether it succeeds or fails.
     /// </summary>
     public void BeginSynchronising(CancellationToken cancellationToken) => BeginSynchronising(SynchroniseNow, cancellationToken);
 
@@ -273,11 +273,11 @@ public sealed class DistributionSynchronisationService : BackgroundService
 
     /// <summary>
     ///     Fetches the manifest and synchronises the installation directory, logging each step. Safe to call concurrently; calls are serialised.
-    ///     Every failure is logged here before it propagates, so the start-up loop and the control plane only decide what to do next.
+    ///     Every failure is logged here before it propagates, so the start-up loop and the management interface only decide what to do next.
     /// </summary>
     public async Task<SynchronisationSummary> SynchroniseNow(CancellationToken cancellationToken)
     {
-        // Mirroring The Startup Path, A Location That Is Not Safe To Mirror Into (A Development Environment) Is Never Synchronised, Including On Demand Via The Control Plane
+        // Mirroring The Startup Path, A Location That Is Not Safe To Mirror Into (A Development Environment) Is Never Synchronised, Including On Demand Via The Management Interface
         if (LocationGuard.AssessLocationSafety(InstallationDirectory).Verdict is not LocationSafetyVerdict.Safe)
         {
             logger.LogInformation("SKIP: Synchronisation Skipped (Development Environment)");

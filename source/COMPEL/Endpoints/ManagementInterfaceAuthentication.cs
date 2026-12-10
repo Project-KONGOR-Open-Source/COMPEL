@@ -1,10 +1,10 @@
 namespace COMPEL.Endpoints;
 
 /// <summary>
-///     Validates the shared bearer token presented against the control plane's management endpoints.
+///     Validates the shared bearer token presented to the management interface's endpoints.
 ///     The token is compared with a fixed-time comparison so a mismatch does not leak the configured token's contents through timing.
 /// </summary>
-internal static class ControlPlaneAuthentication
+internal static class ManagementInterfaceAuthentication
 {
     // The Default, Unconfigured Token In "COMPEL.json"
     // Treated The Same As An Empty Token (Remote Management Disabled) So The Generated Configuration Does Not Enable Management With A Known Placeholder
@@ -15,10 +15,10 @@ internal static class ControlPlaneAuthentication
     /// </summary>
     public static IResult? Validate(HttpContext httpContext)
     {
-        ControlPlaneOptions options = httpContext.RequestServices.GetRequiredService<IOptions<ControlPlaneOptions>>().Value;
+        ManagementInterfaceOptions options = httpContext.RequestServices.GetRequiredService<IOptions<ManagementInterfaceOptions>>().Value;
 
         if (string.IsNullOrEmpty(options.AuthenticationToken) || options.AuthenticationToken == PlaceholderToken)
-            return Results.Text("The Control Plane Authentication Token Is Not Configured", statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Results.Text("The Management Interface Authentication Token Is Not Configured", statusCode: StatusCodes.Status503ServiceUnavailable);
 
         if (TryGetBearerToken(httpContext.Request, out string? presentedToken) is false)
             return Results.Unauthorized();

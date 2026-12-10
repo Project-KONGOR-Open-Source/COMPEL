@@ -80,8 +80,8 @@ public static class ConfigurationLoader
         file.RuntimeArtefactsPath            ??= new ();
         file.CDN                             ??= new ();
         file.CDNSynchronisation              ??= new ();
-        file.ControlPlaneAuthenticationToken ??= new ();
-        file.ControlPlanePort                ??= new ();
+        file.ManagementInterfaceAuthenticationToken ??= new ();
+        file.ManagementInterfacePort                ??= new ();
 
         return file;
     }

@@ -19,8 +19,8 @@ public sealed class ConfigurationFile
     public RuntimeArtefactsPathSetting RuntimeArtefactsPath { get; set; } = new ();
     public CDNSetting CDN { get; set; } = new ();
     public CDNSynchronisationSetting CDNSynchronisation { get; set; } = new ();
-    public ControlPlaneAuthenticationTokenSetting ControlPlaneAuthenticationToken { get; set; } = new ();
-    public ControlPlanePortSetting ControlPlanePort { get; set; } = new ();
+    public ManagementInterfaceAuthenticationTokenSetting ManagementInterfaceAuthenticationToken { get; set; } = new ();
+    public ManagementInterfacePortSetting ManagementInterfacePort { get; set; } = new ();
 }
 
 public sealed class UserNameSetting
@@ -101,14 +101,14 @@ public sealed class CDNSynchronisationSetting
     public string Description => "Whether to synchronise the match server distribution from the CDN on startup. Set to 'false' to skip the initial synchronisation for development and testing, in which case the existing local distribution is used; the '/sync' management endpoint can still trigger a synchronisation on demand.";
 }
 
-public sealed class ControlPlaneAuthenticationTokenSetting
+public sealed class ManagementInterfaceAuthenticationTokenSetting
 {
     public string Value { get; set; } = "...";
-    public string Description => "The bearer token that NEXUS and host operators must present to use the remote management endpoints (status, synchronisation, and instance lifecycle). Leave as '...' (or empty) to disable remote management. The control plane serves plain HTTP, so expose it only on a trusted network or behind a TLS-terminating reverse proxy; otherwise the token travels in cleartext.";
+    public string Description => "The bearer token that NEXUS and host operators must present to use the remote management endpoints (status, synchronisation, and instance lifecycle). Leave as '...' (or empty) to disable remote management. The management interface serves plain HTTP, so expose it only on a trusted network or behind a TLS-terminating reverse proxy; otherwise the token travels in cleartext.";
 }
 
-public sealed class ControlPlanePortSetting
+public sealed class ManagementInterfacePortSetting
 {
     public int Value { get; set; } = 8080;
-    public string Description => "The TCP port on which the HTTP control plane (the latency ping, the health checks, and the management endpoints) listens.";
+    public string Description => "The TCP port on which the HTTP management interface (the latency ping, the health checks, and the management endpoints) listens.";
 }

@@ -1,11 +1,11 @@
 namespace COMPEL.Endpoints;
 
 /// <summary>
-///     Maps the HTTP control plane: an anonymous latency probe plus the bearer-token-protected management endpoints that the master server and host operators use to query status and drive lifecycle actions.
+///     Maps the HTTP management interface: an anonymous latency probe plus the bearer-token-protected management endpoints that the master server and host operators use to query status and drive lifecycle actions.
 /// </summary>
-public static class ControlPlaneEndpoints
+public static class ManagementInterfaceEndpoints
 {
-    public static WebApplication MapControlPlaneEndpoints(this WebApplication application)
+    public static WebApplication MapManagementInterfaceEndpoints(this WebApplication application)
     {
         long startTicks = Environment.TickCount64;
 
@@ -15,7 +15,7 @@ public static class ControlPlaneEndpoints
 
         management.AddEndpointFilter(async (context, next) =>
         {
-            IResult? failure = ControlPlaneAuthentication.Validate(context.HttpContext);
+            IResult? failure = ManagementInterfaceAuthentication.Validate(context.HttpContext);
 
             return failure is not null ? failure : await next(context);
         });

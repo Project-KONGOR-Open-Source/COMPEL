@@ -66,7 +66,7 @@ public sealed class MatchServerManagerSupervisorTests
         // The Match Server Manager Is Stopped, But A Match Server It Left Still Runs
         supervisor.RequestStop();
 
-        bool begun = await supervisor.BeginSynchronisation(() => ControlPlaneEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
+        bool begun = await supervisor.BeginSynchronisation(() => ManagementInterfaceEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
 
         using (Assert.Multiple())
         {
@@ -83,7 +83,7 @@ public sealed class MatchServerManagerSupervisorTests
 
         using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), distribution);
 
-        bool begun = await supervisor.BeginSynchronisation(() => ControlPlaneEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
+        bool begun = await supervisor.BeginSynchronisation(() => ManagementInterfaceEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
 
         using (Assert.Multiple())
         {
@@ -102,7 +102,7 @@ public sealed class MatchServerManagerSupervisorTests
 
         supervisor.RequestStop();
 
-        bool begun = await supervisor.BeginSynchronisation(() => ControlPlaneEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
+        bool begun = await supervisor.BeginSynchronisation(() => ManagementInterfaceEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
 
         await Assert.That(begun).IsTrue();
     }

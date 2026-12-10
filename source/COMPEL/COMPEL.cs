@@ -71,10 +71,10 @@ if (locationSafety.Verdict is LocationSafetyVerdict.Unsafe)
     return ExitCodes.DeliberateEnd;
 }
 
-// The Control Plane Port Is Validated Here, Ahead Of Kestrel, So An Out-Of-Range Value Produces A Clear Message Rather Than An Unhandled Bind Failure Or A Silent Bind To An Arbitrary Ephemeral Port
-if (configuration.ControlPlanePort.Value is < 1 or > 65535)
+// The Management Interface Port Is Validated Here, Ahead Of Kestrel, So An Out-Of-Range Value Produces A Clear Message Rather Than An Unhandled Bind Failure Or A Silent Bind To An Arbitrary Ephemeral Port
+if (configuration.ManagementInterfacePort.Value is < 1 or > 65535)
 {
-    logger.Log(LogCategory.Initialise, $"The Configured Control Plane Port ({configuration.ControlPlanePort.Value}) Is Invalid; It Must Be Between 1 And 65535");
+    logger.Log(LogCategory.Initialise, $"The Configured Management Interface Port ({configuration.ManagementInterfacePort.Value}) Is Invalid; It Must Be Between 1 And 65535");
     logger.Log(LogCategory.Initialise, $@"Fix ""{ConfigurationLoader.ResolvePath()}"" And Start COMPEL Again");
 
     return ExitCodes.DeliberateEnd;
@@ -128,7 +128,7 @@ await UpdateGate.CheckForUpdates(logger, singleInstanceGuard, new InstallationPr
 // "CreateSlimBuilder" Initialises The Host With Only The Features Native AOT Needs, Keeping The Published Binary Small
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
-builder.WebHost.UseUrls($"http://0.0.0.0:{configuration.ControlPlanePort.Value}");
+builder.WebHost.UseUrls($"http://0.0.0.0:{configuration.ManagementInterfacePort.Value}");
 
 // Options: The Host-Facing Settings Come From "COMPEL.json" (Validated At Startup); The Infrastructure Settings Use Built-In Defaults
 builder.Services.AddSingleton<IValidateOptions<MatchServerManagerOptions>, MatchServerManagerOptionsValidator>();
@@ -149,7 +149,7 @@ builder.Services.AddOptions<MatchServerManagerOptions>().Configure(options =>
     options.RuntimeArtefactsPath = configuration.RuntimeArtefactsPath.Value;
 }).ValidateOnStart();
 
-builder.Services.AddOptions<ControlPlaneOptions>().Configure(options => options.AuthenticationToken = configuration.ControlPlaneAuthenticationToken.Value);
+builder.Services.AddOptions<ManagementInterfaceOptions>().Configure(options => options.AuthenticationToken = configuration.ManagementInterfaceAuthenticationToken.Value);
 
 builder.Services.AddOptions<CDNOptions>().Configure(options =>
 {
@@ -158,7 +158,7 @@ builder.Services.AddOptions<CDNOptions>().Configure(options =>
 }).ValidateOnStart();
 
 // JSON: Source-Generated Serialisation Metadata For The Minimal-API Responses (Required Under Native AOT)
-builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ControlPlaneJSONContext.Default));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ManagementInterfaceJSONContext.Default));
 
 // Logging: The Hosted Services Log Through The Same Logger As The Start-Up Messages, So The Console And The Log File Read As One Stream
 // Level Filtering Stays With The Host; Framework Chatter Is Limited To Warnings Except For The Lifetime Messages That Mark The Host Starting And Stopping
@@ -185,7 +185,7 @@ if (previousManager is not null)
 // The Supervisor Reports Each Match Server Manager It Launches To The Uptime Sentry Service
 builder.Services.AddSingleton(sentryChannel);
 
-// Hosted Services; The Stateful Singletons Are Re-Registered As Hosted Services So The Control Plane And The Health Checks Can Resolve Them To Read Their Live State
+// Hosted Services; The Stateful Singletons Are Re-Registered As Hosted Services So The Management Interface And The Health Checks Can Resolve Them To Read Their Live State
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<DistributionSynchronisationService>());
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<MatchServerManagerSupervisor>());
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<UDPProxyService>());
@@ -271,7 +271,7 @@ try
     application.MapHealthChecks("/health");
     application.MapHealthChecks("/alive", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("live") });
 
-    application.MapControlPlaneEndpoints();
+    application.MapManagementInterfaceEndpoints();
 
     // Resolved Before The Host Starts, So The End After Its Stop Can Tell A Stop From A Fault
     MatchServerManagerSupervisor supervisor = application.Services.GetRequiredService<MatchServerManagerSupervisor>();
@@ -327,9 +327,9 @@ catch (IOException exception)
 {
     singleInstanceGuard.Dispose();
 
-    // Kestrel Surfaces A Failure To Bind The Control-Plane Port (For Example When It Is Already In Use) As An "IOException" During Startup; It Is Reported Cleanly Here Rather Than As An Unhandled Stack Trace
-    logger.Log(LogCategory.Control, $"COMPEL Could Not Start Its HTTP Control Plane On Port {configuration.ControlPlanePort.Value}: {exception.Message}");
-    logger.Log(LogCategory.Control, @"Ensure The Port Is Free Or Change ""ControlPlanePort"", Then Start COMPEL Again");
+    // Kestrel Surfaces A Failure To Bind The Management Interface Port (For Example When It Is Already In Use) As An "IOException" During Startup; It Is Reported Cleanly Here Rather Than As An Unhandled Stack Trace
+    logger.Log(LogCategory.Control, $"COMPEL Could Not Start Its HTTP Management Interface On Port {configuration.ManagementInterfacePort.Value}: {exception.Message}");
+    logger.Log(LogCategory.Control, @"Ensure The Port Is Free Or Change ""ManagementInterfacePort"", Then Start COMPEL Again");
 
     return ExitCodes.DeliberateEnd;
 }

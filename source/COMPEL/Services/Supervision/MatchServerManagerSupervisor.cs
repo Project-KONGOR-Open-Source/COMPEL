@@ -3,7 +3,7 @@ namespace COMPEL.Services.Supervision;
 /// <summary>
 ///     Launches and supervises the Heroes Of Newerth match server manager process.
 ///     It waits for the distribution to be synchronised, resolves the server address, then keeps the match server manager running, restarting it (with backoff) if it exits unexpectedly or fails to start in the first place.
-///     The control plane drives <see cref="RequestStart"/>, <see cref="RequestStop"/>, and <see cref="RequestRestart"/>; once the host has stopped, <see cref="EndEverything"/> stops the match server manager and its spawned servers.
+///     The management interface drives <see cref="RequestStart"/>, <see cref="RequestStop"/>, and <see cref="RequestRestart"/>; once the host has stopped, <see cref="EndEverything"/> stops the match server manager and its spawned servers.
 /// </summary>
 public sealed class MatchServerManagerSupervisor : BackgroundService
 {
@@ -56,11 +56,11 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
     public string? ServerAddress { get; private set; }
 
-    // Backed By A Volatile Flag Maintained By The Launch, Exit, And Stop Paths Rather Than Reading "Process.HasExited" Live: The Control Plane And Health Checks Read This From Other Threads, And Touching A "Process" Instance That The Launch Or Stop Path Is Concurrently Disposing Would Throw
+    // Backed By A Volatile Flag Maintained By The Launch, Exit, And Stop Paths Rather Than Reading "Process.HasExited" Live: The Management Interface And Health Checks Read This From Other Threads, And Touching A "Process" Instance That The Launch Or Stop Path Is Concurrently Disposing Would Throw
     public bool IsRunning => managerRunning;
 
     /// <summary>
-    ///     Whether the match server manager is intended to be running. Distinct from <see cref="IsRunning"/>: a crashed match server manager reports <see cref="IsRunning"/> as <see langword="false"/> while this stays <see langword="true"/> because the reconcile loop will relaunch it. The control plane requires this to be <see langword="false"/> before a synchronisation is accepted.
+    ///     Whether the match server manager is intended to be running. Distinct from <see cref="IsRunning"/>: a crashed match server manager reports <see cref="IsRunning"/> as <see langword="false"/> while this stays <see langword="true"/> because the reconcile loop will relaunch it. The management interface requires this to be <see langword="false"/> before a synchronisation is accepted.
     /// </summary>
     public bool DesiredRunning => desiredRunning;
 
@@ -147,7 +147,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
             }
         }
 
-        // Event-Driven Reconcile Loop: Each Pass Brings The Process State Into Line With The Desired State, Then Waits For The Next Change (A Process Exit Or A Control-Plane Request)
+        // Event-Driven Reconcile Loop: Each Pass Brings The Process State Into Line With The Desired State, Then Waits For The Next Change (A Process Exit Or A Management Interface Request)
         // Whenever The Match Server Manager Should Be Running But Isn't, The Wait Is Bounded By "RestartBackoff" So A Launch Failure (For Example A Missing Executable) Retries Automatically Instead Of Stalling Forever With No Signal To Wake It
         while (stoppingToken.IsCancellationRequested is false)
         {

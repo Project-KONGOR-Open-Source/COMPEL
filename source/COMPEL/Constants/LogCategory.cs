@@ -21,7 +21,7 @@ public static class LogCategory
 
     /// <summary>
     ///     Maps a logger name, which for the hosted services is the full name of the type that logs, to the category shown in the log.
-    ///     The hosting lifetime folds into the initialisation category, the web host into the control-plane category, and anything unrecognised is attributed to the host.
+    ///     The hosting lifetime folds into the initialisation category, the web host into the control category, and anything unrecognised is attributed to the host.
     /// </summary>
     public static string Resolve(string loggerName)
     {
