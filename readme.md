@@ -73,7 +73,7 @@ On Windows, COMPEL must run in a console, because Windows can send Ctrl+C only t
 
 ### Synchronisation While Match Servers Run
 
-The synchronisation at start-up, and the check for a newer COMPEL, are skipped while any process of the installation runs, so that the match server manager and every match server always run one build. COMPEL logs the skip and reports it in `/status`, and `/sync` refuses while any process of the installation runs. The build that runs stays until the operator's next stop and start, or a synchronisation after a stop. After a skip, COMPEL advertises a version to the master server only when the local build matches the CDN's, and otherwise advertises none.
+The synchronisation at start-up, and the check for a newer COMPEL, are skipped while any process of the installation runs, so that the match server manager and every match server always run one build. COMPEL logs the skip and reports it in `/status`, and `/sync` refuses while any process of the installation runs, after it waits for any stop in progress to finish. The build that runs stays until the operator's next stop and start, or a synchronisation after a stop. After a skip, COMPEL advertises a version to the master server only when the local build matches the CDN's, and otherwise advertises none.
 
 ### Several Installations
 
