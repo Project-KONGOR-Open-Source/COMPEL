@@ -192,7 +192,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
                 // Recorded Before The Attempt, Not Only On Success, So A Launch That Throws Still Enforces The Backoff On The Next Attempt Rather Than Retrying In A Tight Loop
                 lastAttemptTicks = Environment.TickCount64;
 
-                LaunchProcess();
+                LaunchProcess(stoppingToken);
             }
 
             // Not Only While The Match Server Manager Runs: Match Servers Left By One That Crashed Still End At A Stop
@@ -213,7 +213,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         }
     }
 
-    private void LaunchProcess()
+    private void LaunchProcess(CancellationToken stoppingToken)
     {
         string executable = distribution.ManagerExecutablePath;
 
@@ -243,6 +243,10 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         catch (Exception exception) { logger.LogWarning(exception, "Could Not Write The Custom Configuration File Into {Directory}", distribution.InstallationDirectory); }
 
         EndPreviousManager();
+
+        // Ending The Previous Match Server Manager Can Take Seconds, In Which COMPEL May Have Begun Stopping Or Been Asked To Stop The Match Server Manager; Nothing Is Launched Then
+        if (stoppingToken.IsCancellationRequested || desiredRunning is false)
+            return;
 
         // Every Process Of The Installation Still Running Is Passed On, And The New Match Server Manager Takes Back Those That Are Its Match Servers
         // A Launch Follows The Previous Match Server Manager's Exit, Or A Stop Or Restart That Ended It; One That Was Still Running After Its Kill Is Left Out, This Once
@@ -327,20 +331,41 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         // Every Later Launch Follows A Match Server Manager This COMPEL Launched
         previousManager = null;
 
+        bool gone = false;
         bool exited = false;
 
         try
         {
             bool ended = previous.EndIfStillRunning(ProcessStartTime.Of, processID =>
             {
-                using Process process = Process.GetProcessById(processID);
+                try
+                {
+                    using Process process = Process.GetProcessById(processID);
 
-                process.Kill(entireProcessTree: false);
+                    // The Start Time Is Read Again Just Before The Kill, On Windows Through The Handle Now Held, So A Process That Took Over The Number Meanwhile Is Not Killed
+                    long? startTime = OperatingSystem.IsWindows() ? process.StartTime.ToUniversalTime().Ticks : ProcessStartTime.Of(processID);
 
-                exited = process.WaitForExit(PreviousManagerExitLimit);
+                    if (startTime != previous.StartTime)
+                    {
+                        gone = true;
+
+                        return;
+                    }
+
+                    process.Kill(entireProcessTree: false);
+
+                    exited = process.WaitForExit(PreviousManagerExitLimit);
+                }
+
+                // The Process Is Looked Up Or Killed After It Has Gone
+                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+                {
+                    gone = true;
+                }
             });
 
-            if (ended is false)
+            // A Match Server Manager That Has Gone By Itself Leaves Nothing To End
+            if (ended is false || gone)
                 return;
 
             if (exited)
@@ -513,6 +538,30 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         }
 
         reconcileSignal.Release();
+    }
+
+    /// <summary>
+    ///     Begins a synchronisation in the background unless <paramref name="refuses"/> returns <see langword="true"/>, and returns whether it began.
+    ///     Both the decision and the raising of the synchronising flag hold the same lifecycle gate as <see cref="Reconcile"/>, so no launch can come between them.
+    /// </summary>
+    public async Task<bool> BeginSynchronisation(Func<bool> refuses, CancellationToken cancellationToken)
+    {
+        await lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            if (refuses())
+                return false;
+
+            distribution.BeginSynchronising(applicationLifetime.ApplicationStopping);
+
+            return true;
+        }
+
+        finally
+        {
+            lifecycleGate.Release();
+        }
     }
 
     /// <summary>

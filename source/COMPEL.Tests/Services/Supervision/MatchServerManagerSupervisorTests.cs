@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies the parts of the supervisor that need no match server manager: when the supervision ends, what the end sweeps, and which processes are passed on to a new match server manager.
+///     Verifies the parts of the supervisor that need no match server manager: when the supervision ends, what the end sweeps, which processes are passed on to a new match server manager, and when a synchronisation begins.
 /// </summary>
 public sealed class MatchServerManagerSupervisorTests
 {
@@ -55,7 +55,65 @@ public sealed class MatchServerManagerSupervisorTests
         await Assert.That(string.Join(",", survivors)).IsEqualTo("101,202");
     }
 
+    [Test]
+    public async Task A_Refused_Synchronisation_Raises_No_Flag()
+    {
+        FixedInstallationProcesses installationProcesses = new (4242);
+        DistributionSynchronisationService distribution = Distribution(installationProcesses);
+
+        using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), distribution);
+
+        // The Match Server Manager Is Stopped, But A Match Server It Left Still Runs
+        supervisor.RequestStop();
+
+        bool begun = await supervisor.BeginSynchronisation(() => ControlPlaneEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(begun).IsFalse();
+            await Assert.That(distribution.IsSynchronising).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task A_Synchronisation_Is_Refused_While_The_Manager_Is_Wanted()
+    {
+        FixedInstallationProcesses installationProcesses = new ();
+        DistributionSynchronisationService distribution = Distribution(installationProcesses);
+
+        using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), distribution);
+
+        bool begun = await supervisor.BeginSynchronisation(() => ControlPlaneEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(begun).IsFalse();
+            await Assert.That(distribution.IsSynchronising).IsFalse();
+        }
+    }
+
+    // A Test Build Is A Development Build, So The Synchronisation Begun Here Ends At Once Without Touching Anything
+    [Test]
+    public async Task A_Synchronisation_Begins_When_Nothing_Runs_Or_Is_Wanted()
+    {
+        FixedInstallationProcesses installationProcesses = new ();
+
+        using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses));
+
+        supervisor.RequestStop();
+
+        bool begun = await supervisor.BeginSynchronisation(() => ControlPlaneEndpoints.RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), CancellationToken.None);
+
+        await Assert.That(begun).IsTrue();
+    }
+
+    private static DistributionSynchronisationService Distribution(IInstallationProcesses installationProcesses)
+        => new (Options.Create(new CDNOptions()), installationProcesses, NullLogger<DistributionSynchronisationService>.Instance);
+
     private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime)
+        => Supervisor(installationProcesses, applicationLifetime, Distribution(installationProcesses));
+
+    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution)
     {
         MatchServerManagerOptions options = new ()
         {
@@ -77,7 +135,7 @@ public sealed class MatchServerManagerSupervisorTests
         return new MatchServerManagerSupervisor
         (
             managerOptions,
-            new DistributionSynchronisationService(Options.Create(new CDNOptions()), installationProcesses, NullLogger<DistributionSynchronisationService>.Instance),
+            distribution,
             new UDPProxyService(managerOptions, ports, NullLogger<UDPProxyService>.Instance),
             new AddressResolver(managerOptions, NullLogger<AddressResolver>.Instance),
             new ArtefactsLocator(managerOptions),

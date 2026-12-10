@@ -11,6 +11,8 @@ global using COMPEL.Services.Updates;
 global using COMPEL.Services.Uptime;
 global using COMPEL.Utilities;
 
+global using COMPEL.Tests.Services.Supervision;
+
 global using Microsoft.Extensions.Hosting;
 global using Microsoft.Extensions.Logging;
 global using Microsoft.Extensions.Logging.Abstractions;
@@ -18,6 +20,7 @@ global using Microsoft.Extensions.Options;
 
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
+global using System.Diagnostics;
 global using System.Net;
 global using System.Net.Sockets;
 global using System.Reflection;

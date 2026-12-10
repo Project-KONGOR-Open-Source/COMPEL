@@ -1,5 +1,3 @@
-using COMPEL.Tests.Services.Supervision;
-
 namespace COMPEL.Tests.Services.Updates;
 
 /// <summary>

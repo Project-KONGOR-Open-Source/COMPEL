@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace COMPEL.Tests.Services.Uptime;
 
 /// <summary>

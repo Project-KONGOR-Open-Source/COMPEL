@@ -64,21 +64,17 @@ public static class ControlPlaneEndpoints
             return TypedResults.Ok(status);
         });
 
-        management.MapPost("/sync", IResult (DistributionSynchronisationService distribution, MatchServerManagerSupervisor supervisor, IInstallationProcesses installationProcesses, IHostApplicationLifetime lifetime) =>
+        management.MapPost("/sync", async Task<IResult> (MatchServerManagerSupervisor supervisor, IInstallationProcesses installationProcesses, CancellationToken cancellationToken) =>
         {
             // Synchronising Rewrites The Installation Directory The Match Server Manager Runs From
             // Doing So While The Match Server Manager Is Running Would Delete Or Overwrite Files The Live Servers Hold Open (A Sharing Violation On Windows, A Replaced Inode On Linux), So The Match Server Manager Must Be Stopped First
             // Checking The Desired State (Not Just The Live State) Also Rejects The Request When The Match Server Manager Has Merely Crashed And The Supervisor Is About To Relaunch It
             // Match Servers Still Running Hold The Same Files, Even After Their Match Server Manager Has Crashed And Until The Stop Has Ended Them
-            if (RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses))
-                return TypedResults.Conflict(new ActionResponse("sync", false, @"The Match Server Manager Must Be Stopped Via ""/instances/stop"" Before Synchronising"));
-
             // Synchronisation Can Take A While, So It Runs In The Background; The Result Is Observable Via "/status"
-            _ = Task.Run(async () =>
-            {
-                try { await distribution.SynchroniseNow(lifetime.ApplicationStopping).ConfigureAwait(false); }
-                catch { /* The Outcome Is Recorded On The Service's State And The Failure Is Logged Within */ }
-            });
+            bool begun = await supervisor.BeginSynchronisation(() => RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), cancellationToken);
+
+            if (begun is false)
+                return TypedResults.Conflict(new ActionResponse("sync", false, @"The Match Server Manager Must Be Stopped Via ""/instances/stop"" Before Synchronising"));
 
             return TypedResults.Ok(new ActionResponse("sync", true, "Synchronisation Started"));
         });
