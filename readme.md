@@ -34,11 +34,11 @@ All host-facing configuration lives in a single `COMPEL.json` beside the executa
 | `ServerNamePrefix`                       | The base match server name. The instance index is appended.                                                                                                                      |
 | `UseProxy`                               | Whether to run the proxy (public port remapping + client challenge authentication. Defaults to `true`).                                                                          |
 | `PortRangeOffset`                        | Offset into the game/voice port windows. It also moves the ping port and the match server manager's own port. `base + offset + instances` must stay within the 100-port window.  |
-| `RuntimeArtefactsPath`                   | `DEFAULT` (the host account's profile) or a fully qualified path, on every platform.                                                                                             |
+| `RuntimeArtefactsPath`                   | `DEFAULT` (the host account's profile) or a fully qualified path, on every platform. Each installation under one user needs its own.                                             |
 | `CDN`                                    | The CDN base address or URL (default `cdn.kongor.net`). Without a scheme, `localhost`, `127.0.0.1`, and `[::1]` use HTTP and every other address uses HTTPS.                     |
 | `CDNSynchronisation`                     | Whether to synchronise the distribution from the CDN on startup. Set `false` to skip the initial synchronisation for development/testing (the `/sync` endpoint still works).     |
 | `ManagementInterfaceAuthenticationToken` | Bearer token gating the management endpoints. Leave as `...` to disable remote management.                                                                                       |
-| `ManagementInterfacePort`                | TCP port for the HTTP management interface (default `8080`).                                                                                                                     |
+| `ManagementInterfacePort`                | TCP port for the HTTP management interface. It is set in `COMPEL.json`, which holds its default.                                                                                 |
 
 ## Running
 
@@ -49,6 +49,35 @@ dotnet run --project source/COMPEL
 The release archives ship with a default `COMPEL.json` next to the executable; when it is missing, COMPEL writes one on first run and exits. Set at least `UserName` and `Password`; set `ManagementInterfaceAuthenticationToken` to enable remote management, and, for a local setup, set `Gateway` and `MasterServer` to the local host's addresses. Then run COMPEL, which waits for the master server that `MasterServer` names: while it does not answer, COMPEL logs that it is not reachable yet and tries again at growing intervals, up to a limit, for as long as it takes, and Ctrl+C, or the stop signal a container sends, ends the wait. Logs are written to the console and to a single `COMPEL.log` beside the executable.
 
 COMPEL does not require elevated privileges. It needs write access to its installation directory, because it mirrors the match server distribution into it and rewrites its own files during a self-update, and it refuses to start when that directory is not writable. Each match server binds itself to the processor it is assigned, and neither COMPEL nor the match server manager assigns a process priority, so no privileged operation is involved. The match server manager and its match servers write their runtime artefacts in the user directory COMPEL passes the match server manager with `-config`, which `RuntimeArtefactsPath` sets, on every platform, so COMPEL also refuses to start when it cannot write there.
+
+## Crashes And Stopping
+
+COMPEL starts as two processes in one console window. Running its executable starts the Uptime Sentry Service, which starts the real COMPEL as its child in the same terminal and waits for it. The service has no settings, no HTTP interface, and no output but one line, in the terminal and in `COMPEL.log`, each time it starts COMPEL again.
+
+- **A crash of the match server manager** ends no match. COMPEL starts a new manager after its usual backoff, and passes it the processes of the installation that are still running. Each match server that survived is taken back by the new manager, so its match carries on and its players can rejoin.
+- **A crash of COMPEL** ends no match either. The Uptime Sentry Service starts COMPEL again after a delay that grows while COMPEL keeps failing soon after its start, and the new COMPEL takes the matches back in the same way. The delays are held in `source/COMPEL/Services/Uptime/SentryDecision.cs`.
+- **The console log** of a crashed match server manager is kept beside the new manager's log under a name with the time of the crash, and only the most recent are kept. `source/COMPEL/Services/Supervision/CrashedManagerLog.cs` holds how many.
+- **A deliberate end** is any end COMPEL chooses itself: a stop, a first run that wrote `COMPEL.json`, a configuration that fails its checks, a self-update, or a COMPEL refused because another one runs from the same directory. The Uptime Sentry Service ends with it and starts nothing again. A refused COMPEL leaves the installation alone, so the matches of the COMPEL that runs there play on. `source/COMPEL/Constants/ExitCodes.cs` holds the exit codes.
+
+### Stopping
+
+Ctrl+C, Ctrl+Break, closing the console window, and a stop signal each stop COMPEL, and a stop ends everything: the match server manager, every match server (matches in progress included), and the Uptime Sentry Service. A stop, a restart, and a synchronisation end the installation's processes in this order:
+
+1. COMPEL asks the match server manager to quit through the engine's control plane, and waits for it to exit.
+2. If the manager does not answer or does not exit in time, COMPEL kills it, with its process tree.
+3. COMPEL then sweeps every process of the installation that is left.
+
+The time limits are held in `source/COMPEL/Services/Supervision/ManagerEnding.cs`. A stop records no player leaves for the matches it ends. Killing the Uptime Sentry Service by force is not supported.
+
+On Windows, COMPEL must run in a console, because Windows can send Ctrl+C only to a program that has one; running it without one is not supported. On Linux, stop signals need no terminal.
+
+### Synchronisation While Match Servers Run
+
+The synchronisation at start-up, and the check for a newer COMPEL, are skipped while any process of the installation runs, so that the match server manager and every match server always run one build. COMPEL logs the skip and reports it in `/status`, and `/sync` refuses while any process of the installation runs. The build that runs stays until the operator's next stop and start, or a synchronisation after a stop. After a skip, COMPEL advertises a version to the master server only when the local build matches the CDN's, and otherwise advertises none.
+
+### Several Installations
+
+Several installations may run under one user, each from its own directory. Each needs its own `RuntimeArtefactsPath` and its own `ManagementInterfacePort`, and nothing checks either: two installations that share them overwrite each other's logs or fail to bind. The engine's control plane sockets of each installation are kept apart by the installation's directory.
 
 ## Management Interface
 
