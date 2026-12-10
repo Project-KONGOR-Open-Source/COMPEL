@@ -73,4 +73,64 @@ public sealed class InstallationProcessesTests
             Directory.Delete(scratch, recursive: true);
         }
     }
+
+    [Test]
+    public async Task An_Installation_Reached_Through_A_Link_Is_Still_Matched()
+    {
+        string scratch = Directory.CreateTempSubdirectory("installation-processes-").FullName;
+        string executableName = HeroesOfNewerthExecutable.FileName;
+        string standIn = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "ping.exe") : "/usr/bin/bash";
+        string standInArguments = OperatingSystem.IsWindows() ? "-n 60 127.0.0.1" : "-c \"sleep 60; true\"";
+
+        string installation = Path.Combine(scratch, "installation");
+        string link = Path.Combine(scratch, "link");
+
+        Directory.CreateDirectory(installation);
+
+        File.Copy(standIn, Path.Combine(installation, executableName));
+
+        if (OperatingSystem.IsWindows())
+        {
+            using Process mklink = Process.Start(new ProcessStartInfo("cmd.exe", $@"/c mklink /J ""{link}"" ""{installation}""") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Junction Could Not Be Made");
+
+            await mklink.WaitForExitAsync();
+
+            if (mklink.ExitCode != 0)
+                throw new InvalidOperationException($"The Junction Could Not Be Made: \"mklink\" Exited With Code {mklink.ExitCode}");
+        }
+        else
+        {
+            Directory.CreateSymbolicLink(link, installation);
+        }
+
+        using Process process = Process.Start(new ProcessStartInfo(Path.Combine(installation, executableName), standInArguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Stand-In Could Not Be Started");
+
+        try
+        {
+            InstallationProcesses processes = new (Path.Combine(link, executableName), NullLogger<InstallationProcesses>.Instance);
+
+            IReadOnlyList<int> listed = [];
+
+            for (int attempt = 0; attempt < 50 && listed.Count == 0; attempt++)
+            {
+                listed = processes.List();
+
+                if (listed.Count == 0)
+                    await Task.Delay(100);
+            }
+
+            await Assert.That(listed).IsEquivalentTo([process.Id]);
+        }
+
+        finally
+        {
+            if (process.HasExited is false)
+                process.Kill(entireProcessTree: true);
+
+            await process.WaitForExitAsync();
+
+            Directory.Delete(link);
+            Directory.Delete(scratch, recursive: true);
+        }
+    }
 }

@@ -24,18 +24,26 @@ internal static class ManagerEnding
         {
             bool exited = false;
 
-            if (await requestQuit().ConfigureAwait(false))
+            try
             {
-                logger.LogInformation("The Match Server Manager Answered That It Is Ending; Waiting For It To Exit");
+                if (await requestQuit().ConfigureAwait(false))
+                {
+                    logger.LogInformation("The Match Server Manager Answered That It Is Ending; Waiting For It To Exit");
 
-                exited = waitForExit(ExitLimit);
+                    exited = waitForExit(ExitLimit);
 
-                if (exited is false)
-                    logger.LogWarning("The Match Server Manager Did Not Exit Within {Limit} Seconds", ExitLimit.TotalSeconds);
+                    if (exited is false)
+                        logger.LogWarning("The Match Server Manager Did Not Exit Within {Limit} Seconds", ExitLimit.TotalSeconds);
+                }
+                else
+                {
+                    logger.LogWarning("The Match Server Manager Did Not Answer The Request To Quit");
+                }
             }
-            else
+
+            catch (Exception exception)
             {
-                logger.LogWarning("The Match Server Manager Did Not Answer The Request To Quit");
+                logger.LogWarning(exception, "Asking The Match Server Manager To Quit Or Waiting For It Failed");
             }
 
             if (exited is false)

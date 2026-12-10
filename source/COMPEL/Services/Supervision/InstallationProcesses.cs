@@ -19,6 +19,7 @@ public interface IInstallationProcesses
 public sealed class InstallationProcesses : IInstallationProcesses
 {
     private readonly string executablePath;
+    private string? canonicalExecutablePath;
     private readonly ILogger<InstallationProcesses> logger;
 
     public InstallationProcesses(DistributionSynchronisationService distribution, ILogger<InstallationProcesses> logger) : this(distribution.ManagerExecutablePath, logger)
@@ -48,10 +49,36 @@ public sealed class InstallationProcesses : IInstallationProcesses
             process.Kill(entireProcessTree: true);
         });
 
+    // A Process's Executable Path Has Its Links Resolved, Which Is Why The Installation's Folder Is Canonicalised The Same Way; It Is Worked Out Once It Succeeds, Because The Folder May Not Exist Before Synchronisation, And Until Then The Path As Given Is Compared
+    private string ExpectedPath()
+    {
+        if (canonicalExecutablePath is not null)
+            return canonicalExecutablePath;
+
+        try
+        {
+            string folder = Path.GetDirectoryName(executablePath) ?? throw new IOException($"\"{executablePath}\" Has No Folder");
+
+            canonicalExecutablePath = Path.Combine(InstallationCode.CanonicalFolder(folder), Path.GetFileName(executablePath));
+
+            return canonicalExecutablePath;
+        }
+
+        catch (Exception exception)
+        {
+            logger.LogDebug(exception, "Could Not Canonicalise The Folder Of {Path}; Comparing The Path As Given", executablePath);
+
+            return executablePath;
+        }
+    }
+
     private void Visit(Action<Process> action)
     {
         // On Linux ".NET" Resolves The Untruncated Process Name From The Command Line Rather Than From The Kernel's Truncated "comm" Field, So The Full Executable Name Is The Correct Lookup Key On Both Platforms; The Executable-Path Comparison Below Confirms The Process Identity
         string executableName = Path.GetFileNameWithoutExtension(HeroesOfNewerthExecutable.FileName);
+
+        string expectedPath = ExpectedPath();
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         foreach (Process process in Process.GetProcessesByName(executableName))
         {
@@ -59,7 +86,7 @@ public sealed class InstallationProcesses : IInstallationProcesses
             {
                 string? modulePath = process.MainModule?.FileName;
 
-                if (string.Equals(modulePath, executablePath, StringComparison.OrdinalIgnoreCase) is false)
+                if (string.Equals(modulePath, expectedPath, comparison) is false)
                     continue;
 
                 action(process);

@@ -50,6 +50,26 @@ public sealed class ManagerEndingTests
         await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "sweep"]));
     }
 
+    [Test]
+    public async Task A_Quit_That_Throws_Goes_To_The_Kill_And_The_Sweep()
+    {
+        List<string> steps = [];
+
+        await ManagerEnding.EndEverything(() => throw new InvalidOperationException("The Quit Failed"), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
+
+        await Assert.That(string.Join(",", steps)).IsEqualTo("kill,sweep");
+    }
+
+    [Test]
+    public async Task A_Wait_That_Throws_Goes_To_The_Kill_And_The_Sweep()
+    {
+        List<string> steps = [];
+
+        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => throw new InvalidOperationException("The Wait Failed"), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
+
+        await Assert.That(string.Join(",", steps)).IsEqualTo("quit,kill,sweep");
+    }
+
     private static Task<bool> Record(List<string> steps, string step, bool result)
     {
         steps.Add(step);

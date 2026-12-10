@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace COMPEL.Tests.Services.Supervision;
 
@@ -52,6 +53,9 @@ public sealed class InstallationCodeTests
                 using Process process = Process.Start(new ProcessStartInfo("cmd.exe", $@"/c mklink /J ""{link}"" ""{target}""") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Junction Could Not Be Made");
 
                 await process.WaitForExitAsync();
+
+                if (process.ExitCode != 0)
+                    throw new InvalidOperationException($"The Junction Could Not Be Made: \"mklink\" Exited With Code {process.ExitCode}");
             }
             else
             {
@@ -63,7 +67,9 @@ public sealed class InstallationCodeTests
 
         finally
         {
-            Directory.Delete(link);
+            if (Directory.Exists(link))
+                Directory.Delete(link);
+
             Directory.Delete(folder, recursive: true);
         }
     }
@@ -80,31 +86,141 @@ public sealed class InstallationCodeTests
     }
 
     [Test]
+    [NotInParallel("ControlPlaneBaseFolder")]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task The_Linux_Base_Folder_Open_To_Others_Is_Refused()
     {
         if (OperatingSystem.IsLinux() is false)
             return;
 
+        await WithInstallation(async (installation, baseFolder, code) =>
+        {
+            File.SetUnixFileMode(baseFolder, UserOnly | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+
+            await Assert.That(() => InstallationCode.ControlPlaneFolder(installation)).Throws<IOException>();
+        });
+    }
+
+    [Test]
+    [NotInParallel("ControlPlaneBaseFolder")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task An_Unsafe_Linux_Base_Folder_Is_Refused_Even_When_The_Sub_Folder_Is_Fine()
+    {
+        if (OperatingSystem.IsLinux() is false)
+            return;
+
+        await WithInstallation(async (installation, baseFolder, code) =>
+        {
+            string subFolder = Path.Combine(baseFolder, code);
+
+            Directory.CreateDirectory(subFolder, UserOnly);
+
+            File.SetUnixFileMode(baseFolder, UserOnly | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
+
+            IOException? exception = await Assert.That(() => InstallationCode.ControlPlaneFolder(installation)).Throws<IOException>();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(exception?.Message.Contains(baseFolder + '"') == true).IsTrue();
+                await Assert.That(exception?.Message.Contains(code) == true).IsFalse();
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("ControlPlaneBaseFolder")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task A_Linux_Sub_Folder_That_Is_A_Symbolic_Link_Is_Refused()
+    {
+        if (OperatingSystem.IsLinux() is false)
+            return;
+
+        await WithInstallation(async (installation, baseFolder, code) =>
+        {
+            string target = Path.Combine(installation, "target");
+
+            Directory.CreateDirectory(target, UserOnly);
+            Directory.CreateSymbolicLink(Path.Combine(baseFolder, code), target);
+
+            IOException? exception = await Assert.That(() => InstallationCode.ControlPlaneFolder(installation)).Throws<IOException>();
+
+            await Assert.That(exception?.Message.Contains(code) == true).IsTrue();
+        });
+    }
+
+    [Test]
+    [NotInParallel("ControlPlaneBaseFolder")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task A_Linux_Sub_Folder_Open_To_The_Group_Is_Refused()
+    {
+        if (OperatingSystem.IsLinux() is false)
+            return;
+
+        await WithInstallation(async (installation, baseFolder, code) =>
+        {
+            Directory.CreateDirectory(Path.Combine(baseFolder, code), UserOnly);
+
+            File.SetUnixFileMode(Path.Combine(baseFolder, code), UserOnly | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
+
+            IOException? exception = await Assert.That(() => InstallationCode.ControlPlaneFolder(installation)).Throws<IOException>();
+
+            await Assert.That(exception?.Message.Contains(code) == true).IsTrue();
+        });
+    }
+
+    [Test]
+    [NotInParallel("ControlPlaneBaseFolder")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task A_Linux_Sub_Folder_That_Is_Missing_Gives_Its_Path()
+    {
+        if (OperatingSystem.IsLinux() is false)
+            return;
+
+        await WithInstallation(async (installation, baseFolder, code) =>
+        {
+            await Assert.That(InstallationCode.ControlPlaneFolder(installation)).IsEqualTo($"{baseFolder}/{code}");
+        });
+    }
+
+    private const UnixFileMode UserOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint GetEffectiveUserID();
+
+    // Runs With A Scratch Installation And The Real Base Folder, Closed To Others, Which Is Restored Or Removed Afterwards Along With Anything The Body Made In It; "geteuid" Is Used Because The Engine And "InstallationCode" Name The Base Folder From It, And "id -u" Would Name The Real User, Which Differs Under "sudo"
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static async Task WithInstallation(Func<string, string, string, Task> body)
+    {
         string installation = CreateScratchFolder();
-        string baseFolder = $"/tmp/hon-{GetUserNumber()}";
+        string baseFolder = $"/tmp/hon-{GetEffectiveUserID()}";
+        string code = InstallationCode.FromCanonicalFolder(InstallationCode.CanonicalFolder(installation));
+        string subFolder = Path.Combine(baseFolder, code);
         bool created = Directory.Exists(baseFolder) is false;
         UnixFileMode original = created ? default : File.GetUnixFileMode(baseFolder);
 
         try
         {
             if (created)
-                Directory.CreateDirectory(baseFolder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                Directory.CreateDirectory(baseFolder, UserOnly);
+            else
+                File.SetUnixFileMode(baseFolder, UserOnly);
 
-            File.SetUnixFileMode(baseFolder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-
-            await Assert.That(() => InstallationCode.ControlPlaneFolder(installation)).Throws<IOException>();
+            await body(installation, baseFolder, code);
         }
 
         finally
         {
+            File.SetUnixFileMode(baseFolder, UserOnly);
+
+            DirectoryInfo subFolderInformation = new (subFolder);
+
+            if (subFolderInformation.LinkTarget is not null)
+                File.Delete(subFolder);
+            else if (Directory.Exists(subFolder))
+                Directory.Delete(subFolder, recursive: true);
+
             if (created)
-                Directory.Delete(baseFolder, recursive: true);
+                Directory.Delete(baseFolder);
             else
                 File.SetUnixFileMode(baseFolder, original);
 
@@ -114,15 +230,4 @@ public sealed class InstallationCodeTests
 
     private static string CreateScratchFolder()
         => Directory.CreateTempSubdirectory("installation-code-").FullName;
-
-    private static string GetUserNumber()
-    {
-        using Process process = Process.Start(new ProcessStartInfo("id", "-u") { UseShellExecute = false, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The User Number Could Not Be Read");
-
-        string output = process.StandardOutput.ReadToEnd().Trim();
-
-        process.WaitForExit();
-
-        return output;
-    }
 }
