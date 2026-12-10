@@ -25,6 +25,7 @@ global using System.Diagnostics;
 global using System.Diagnostics.CodeAnalysis;
 global using System.Globalization;
 global using System.IO.Compression;
+global using System.IO.Pipes;
 global using System.Net;
 global using System.Net.Sockets;
 global using System.Runtime.InteropServices;

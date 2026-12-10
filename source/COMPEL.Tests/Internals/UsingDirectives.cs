@@ -21,6 +21,7 @@ global using Microsoft.Extensions.Options;
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
 global using System.Diagnostics;
+global using System.IO.Pipes;
 global using System.Net;
 global using System.Net.Sockets;
 global using System.Reflection;

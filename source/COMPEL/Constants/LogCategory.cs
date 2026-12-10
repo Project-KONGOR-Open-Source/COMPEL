@@ -14,6 +14,7 @@ public static class LogCategory
     public const string Maintenance = "MAINTENANCE";
     public const string Ping        = "PING_______";
     public const string Proxy       = "PROXY______";
+    public const string Sentry      = "SENTRY_____";
     public const string Synchronise = "SYNCHRONISE";
     public const string Update      = "UPDATE_____";
     public const string Version     = "VERSION____";

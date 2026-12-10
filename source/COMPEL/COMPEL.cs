@@ -1,10 +1,14 @@
+// Running The Executable Starts The Uptime Sentry Service, Which Starts COMPEL Itself As Its Child And Passes It One End Of A Pipe In The Environment
+using SentryChannel? sentryChannel = SentryChannel.OpenFromEnvironment();
+
+if (sentryChannel is null)
+    return UptimeSentryService.Run(args);
+
 // A COMPEL Started Again After It Ended Unexpectedly Is Told Which Match Server Manager It Left Running, Which Its First Launch Ends
 // The Variable Leaves COMPEL's Environment At Once, So Neither The Match Server Manager Nor The Update Script Inherits It
-const string previousManagerVariable = "COMPEL_PREVIOUS_MANAGER";
+PreviousManager? previousManager = PreviousManager.Parse(Environment.GetEnvironmentVariable(PreviousManager.EnvironmentVariable));
 
-PreviousManager? previousManager = PreviousManager.Parse(Environment.GetEnvironmentVariable(previousManagerVariable));
-
-Environment.SetEnvironmentVariable(previousManagerVariable, null);
+Environment.SetEnvironmentVariable(PreviousManager.EnvironmentVariable, null);
 
 // Configuration Is A Single Self-Describing "COMPEL.json" File Beside The Executable; On First Run It Is Created With Defaults And The Process Stops So The Operator Can Configure It
 // This Path Runs Before The Logger Exists Because The Release Workflow Runs The Published Binary Once To Generate The Shipped Configuration File And Fails If Anything Else Is Left Behind
@@ -14,7 +18,7 @@ if (ConfigurationLoader.Exists() is false)
 
     Console.WriteLine($@"Created A Default Configuration File At ""{ConfigurationLoader.ResolvePath()}""; Set At Least ""UserName"" And ""Password"", Then Start COMPEL Again");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 // Every Message From Here On Goes Through The Logger So The Console And "COMPEL.log" Carry The Same Session, Opened By A Session Header
@@ -31,7 +35,7 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
 {
     Console.WriteLine($@"COMPEL Could Not Open Its Log File ""{logFilePath}"": {exception.Message}");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 ConfigurationFile configuration;
@@ -46,7 +50,7 @@ catch (InvalidOperationException exception)
     logger.Log(LogCategory.Initialise, exception.Message);
     logger.Log(LogCategory.Initialise, $@"Fix Or Delete ""{ConfigurationLoader.ResolvePath()}"" And Start COMPEL Again");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 string installationDirectory = DistributionSynchronisationService.ResolveInstallationDirectory(new CDNOptions().InstallationDirectory);
@@ -64,7 +68,7 @@ if (locationSafety.Verdict is LocationSafetyVerdict.Unsafe)
     logger.Log(LogCategory.Guard, "COMPEL Will Not Start From This Directory Because It Contains The Unrelated Entries Listed Above, Which The Distribution Synchronisation Would Delete");
     logger.Log(LogCategory.Guard, "Move COMPEL To An Empty Directory Or To An Existing Match Server Installation, Then Start It Again");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 // The Control Plane Port Is Validated Here, Ahead Of Kestrel, So An Out-Of-Range Value Produces A Clear Message Rather Than An Unhandled Bind Failure Or A Silent Bind To An Arbitrary Ephemeral Port
@@ -73,7 +77,7 @@ if (configuration.ControlPlanePort.Value is < 1 or > 65535)
     logger.Log(LogCategory.Initialise, $"The Configured Control Plane Port ({configuration.ControlPlanePort.Value}) Is Invalid; It Must Be Between 1 And 65535");
     logger.Log(LogCategory.Initialise, $@"Fix ""{ConfigurationLoader.ResolvePath()}"" And Start COMPEL Again");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 // COMPEL Mirrors The Distribution Into Its Installation Directory And Rewrites Its Own Files During A Self-Update, So Write Access Is A Requirement
@@ -97,7 +101,7 @@ if (WriteAccessGuard.FindUnwritableDirectory(installationDirectory, artefactsDir
         logger.Log(LogCategory.Guard, @"Grant The Account Running COMPEL Write Access To That Directory, Or Set ""RuntimeArtefactsPath"" To A Directory It Can Write To, Then Start It Again");
     }
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 // Refuse To Start If Another COMPEL Instance Is Already Running Against This Installation
@@ -107,10 +111,13 @@ if (SingleInstanceGuard.TryAcquire(lockFilePath, out SingleInstanceGuard singleI
 {
     logger.Log(LogCategory.Guard, "Another COMPEL Instance Is Already Running Against This Installation");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 string managerExecutablePath = Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName);
+
+// Reported Only Once The Lock Is Held, So The Service Of A Second COMPEL Started By Mistake Has Nothing To Sweep And The First One's Matches Play On
+sentryChannel.ReportInstallation(managerExecutablePath);
 
 // Check For A Newer COMPEL Release And Offer To Self-Update Before Any Services Start
 // This Runs After The Single-Instance Lock So No Other COMPEL Process Holds The Files The Update Script Replaces; An Accepted Update Exits Into The Update Script And Never Returns
@@ -173,6 +180,9 @@ builder.Services.AddSingleton<UDPPingResponder>();
 // Registered Only When One Was Named; Without It, The Supervisor Takes None
 if (previousManager is not null)
     builder.Services.AddSingleton(previousManager);
+
+// The Supervisor Reports Each Match Server Manager It Launches To The Uptime Sentry Service
+builder.Services.AddSingleton(sentryChannel);
 
 // Hosted Services; The Stateful Singletons Are Re-Registered As Hosted Services So The Control Plane And The Health Checks Can Resolve Them To Read Their Live State
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<DistributionSynchronisationService>());
@@ -241,7 +251,7 @@ try
 
         logger.Log(LogCategory.Initialise, "COMPEL Stopped While Waiting For The Master Server");
 
-        return;
+        return ExitCodes.DeliberateEnd;
     }
 
     logger.Log(LogCategory.Initialise, $@"Master Server ""{configuration.MasterServer.Value}"" Is Reachable");
@@ -288,11 +298,16 @@ try
 
         // Released Only Once Everything Has Ended; A Crash Or A Forced Kill Still Releases The Underlying File Handle At The Operating-System Level
         singleInstanceGuard.Dispose();
+
+        return ExitCodes.DeliberateEnd;
     }
 
     else
     {
         logger.Log(LogCategory.Host, "COMPEL Is Ending After A Failure And Leaves The Match Server Manager And Its Match Servers Running");
+
+        // Not The Deliberate End, So The Uptime Sentry Service Starts COMPEL Again, Unless It Has Been Told To Stop
+        return ExitCodes.UnexpectedEnd;
     }
 }
 
@@ -304,7 +319,7 @@ catch (IOException exception)
     logger.Log(LogCategory.Control, $"COMPEL Could Not Start Its HTTP Control Plane On Port {configuration.ControlPlanePort.Value}: {exception.Message}");
     logger.Log(LogCategory.Control, @"Ensure The Port Is Free Or Change ""ControlPlanePort"", Then Start COMPEL Again");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }
 
 catch (OptionsValidationException exception)
@@ -318,5 +333,5 @@ catch (OptionsValidationException exception)
 
     logger.Log(LogCategory.Initialise, $@"Fix ""{ConfigurationLoader.ResolvePath()}"" And Start COMPEL Again");
 
-    return;
+    return ExitCodes.DeliberateEnd;
 }

@@ -6,6 +6,11 @@ namespace COMPEL.Services.Uptime;
 public sealed record PreviousManager(int ProcessID, long StartTime)
 {
     /// <summary>
+    ///     The environment variable in which the uptime sentry service hands a previous match server manager on to the COMPEL it starts again.
+    /// </summary>
+    public const string EnvironmentVariable = "COMPEL_PREVIOUS_MANAGER";
+
+    /// <summary>
     ///     Reads a previous match server manager from its process number and its start time, separated by one space.
     ///     Returns <see langword="null"/> for anything else.
     /// </summary>

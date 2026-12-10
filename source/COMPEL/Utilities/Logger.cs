@@ -3,6 +3,7 @@ namespace COMPEL.Utilities;
 /// <summary>
 ///     Writes timestamped, categorised entries to the console and to the log file on disc.
 ///     Constructing the logger appends a session header, preceded by a blank line when the file already has content, so successive sessions read as distinct blocks.
+///     A logger that opens no session, as the uptime sentry service's does, only appends its entries.
 /// </summary>
 public sealed class Logger
 {
@@ -11,9 +12,12 @@ public sealed class Logger
 
     private bool fileWriteFailureReported;
 
-    public Logger(string filePath)
+    public Logger(string filePath, bool opensSession = true)
     {
         FilePath = filePath;
+
+        if (opensSession is false)
+            return;
 
         bool hasExistingContent = File.Exists(FilePath) && new FileInfo(FilePath).Length > 0;
 

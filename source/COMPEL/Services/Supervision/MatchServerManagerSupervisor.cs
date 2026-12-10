@@ -23,6 +23,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private readonly IInstallationProcesses installationProcesses;
     private readonly IHostApplicationLifetime applicationLifetime;
     private readonly ILogger<MatchServerManagerSupervisor> logger;
+    private readonly SentryChannel? sentryChannel;
 
     private readonly SemaphoreSlim reconcileSignal = new (0, int.MaxValue);
     private readonly SemaphoreSlim lifecycleGate = new (1, 1);
@@ -34,8 +35,8 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private PreviousManager? previousManager;
     private long lastAttemptTicks;
 
-    // A Previous Match Server Manager Is Registered Only When One Was Named, So It Defaults To None
-    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, IHostApplicationLifetime applicationLifetime, ILogger<MatchServerManagerSupervisor> logger, PreviousManager? previousManager = null)
+    // A Previous Match Server Manager Is Registered Only When One Was Named, So It Defaults To None; COMPEL Always Registers The Uptime Sentry Service's Channel
+    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, IHostApplicationLifetime applicationLifetime, ILogger<MatchServerManagerSupervisor> logger, PreviousManager? previousManager = null, SentryChannel? sentryChannel = null)
     {
         this.options = options.Value;
         this.distribution = distribution;
@@ -46,6 +47,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         this.applicationLifetime = applicationLifetime;
         this.logger = logger;
         this.previousManager = previousManager;
+        this.sentryChannel = sentryChannel;
 
         Ports = ports;
     }
@@ -284,6 +286,10 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         managerRunning = true;
 
         logger.LogInformation("Launched The Match Server Manager (Process {ProcessID})", process.Id);
+
+        // The Uptime Sentry Service Hands The Match Server Manager Launched Last On To The COMPEL It Starts Again After A Crash
+        if (sentryChannel is not null && ProcessStartTime.Of(process.Id) is long startTime)
+            sentryChannel.ReportManager(new PreviousManager(process.Id, startTime));
 
         // If The Process Exited Between "Start" And Now, The "Exited" Event May Have Already Run And Cleared The Running Flag Before This Method Set It
         // Re-Check So An Instantly-Exiting Match Server Manager Does Not Leave The State Stuck Reporting Running With No Live Process, And Wake The Reconcile Loop To Apply The Backoff And Relaunch
