@@ -14,6 +14,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private readonly UDPProxyService proxy;
     private readonly AddressResolver addressResolver;
     private readonly ArtefactsLocator artefacts;
+    private readonly IInstallationProcesses installationProcesses;
     private readonly ILogger<MatchServerManagerSupervisor> logger;
 
     private readonly SemaphoreSlim reconcileSignal = new (0, int.MaxValue);
@@ -24,13 +25,14 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private Process? managerProcess;
     private long lastAttemptTicks;
 
-    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, PortPlan ports, ILogger<MatchServerManagerSupervisor> logger)
+    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, ILogger<MatchServerManagerSupervisor> logger)
     {
         this.options = options.Value;
         this.distribution = distribution;
         this.proxy = proxy;
         this.addressResolver = addressResolver;
         this.artefacts = artefacts;
+        this.installationProcesses = installationProcesses;
         this.logger = logger;
 
         Ports = ports;
@@ -280,35 +282,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     /// </summary>
     private void KillOrphanedProcesses()
     {
-        // On Linux ".NET" Resolves The Untruncated Process Name From The Command Line Rather Than From The Kernel's Truncated "comm" Field, So The Full Executable Name Is The Correct Lookup Key On Both Platforms; The Executable-Path Comparison Below Confirms The Process Identity
-        string executableName = Path.GetFileNameWithoutExtension(HeroesOfNewerthExecutable.FileName);
-
-        string executablePath = distribution.ManagerExecutablePath;
-
-        foreach (Process process in Process.GetProcessesByName(executableName))
-        {
-            try
-            {
-                string? modulePath = process.MainModule?.FileName;
-
-                if (string.Equals(modulePath, executablePath, StringComparison.OrdinalIgnoreCase) is false)
-                    continue;
-
-                logger.LogWarning("Killing An Orphaned Match Server Process (Process {ProcessID}) Left Over From A Previous Run", process.Id);
-
-                process.Kill(entireProcessTree: true);
-            }
-
-            catch (Exception exception)
-            {
-                logger.LogDebug(exception, "Failed To Inspect Or Kill A Potential Orphan Process (Process {ProcessID})", process.Id);
-            }
-
-            finally
-            {
-                process.Dispose();
-            }
-        }
+        installationProcesses.KillAll();
     }
 
     private void StopProcess()

@@ -153,6 +153,7 @@ builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
 builder.Services.AddSingleton(serviceProvider => new PortPlan(serviceProvider.GetRequiredService<IOptions<MatchServerManagerOptions>>().Value));
 builder.Services.AddSingleton<AddressResolver>();
 builder.Services.AddSingleton<ArtefactsLocator>();
+builder.Services.AddSingleton<IInstallationProcesses, InstallationProcesses>();
 builder.Services.AddSingleton<DistributionSynchronisationService>();
 builder.Services.AddSingleton<MatchServerManagerSupervisor>();
 builder.Services.AddSingleton<UDPProxyService>();
