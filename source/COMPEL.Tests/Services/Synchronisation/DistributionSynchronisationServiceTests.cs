@@ -191,6 +191,53 @@ public sealed class DistributionSynchronisationServiceTests
     }
 
     [Test]
+    public async Task The_Fallback_After_A_Failed_Synchronisation_Advertises_No_Version_When_The_Manager_Differs()
+    {
+        string installation = Directory.CreateTempSubdirectory("failed-synchronisation-").FullName;
+
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(installation, HeroesOfNewerthExecutable.FileName), Encoding.UTF8.GetBytes("The Accepted Local Build"));
+
+            DistributionSynchronisationService service = RunningInstallation(installation);
+
+            using CancellationTokenSource stopping = new ();
+
+            int fetches = 0;
+            List<TimeSpan> delays = [];
+
+            // The CDN Answers Again With A Newer Build Than The Local Distribution That Was Accepted
+            await service.RecoverDistributionVersion(cancellationToken =>
+            {
+                fetches++;
+
+                return Task.FromResult(ManifestListing(Encoding.UTF8.GetBytes("A Newer Build")));
+            }, (duration, cancellationToken) =>
+            {
+                delays.Add(duration);
+
+                // A Recovery That Kept Retrying After The CDN Answered Is Stopped Here, And Fails On The Counts Below
+                if (delays.Count > 1)
+                    stopping.Cancel();
+
+                return stopping.IsCancellationRequested ? Task.FromCanceled(stopping.Token) : Task.CompletedTask;
+            }, stopping.Token);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(service.DistributionVersion).IsEqualTo(DistributionSynchronisationService.UnknownDistributionVersion);
+                await Assert.That(fetches).IsEqualTo(1);
+                await Assert.That(delays.Count).IsEqualTo(1);
+            }
+        }
+
+        finally
+        {
+            Directory.Delete(installation, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task A_Begun_Synchronisation_Holds_The_Flag_Until_It_Ends_Even_When_It_Fails()
     {
         DistributionSynchronisationService service = new (Options.Create(new CDNOptions()), new FixedInstallationProcesses(), NullLogger<DistributionSynchronisationService>.Instance);

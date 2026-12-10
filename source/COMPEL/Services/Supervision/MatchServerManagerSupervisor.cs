@@ -342,7 +342,11 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
                 {
                     using Process process = Process.GetProcessById(processID);
 
-                    // The Start Time Is Read Again Just Before The Kill, On Windows Through The Handle Now Held, So A Process That Took Over The Number Meanwhile Is Not Killed
+                    // On Windows The Process's Handle Is Opened Here And Kept, So The Start Time, The Kill, And The Wait Use The Same Handle, And The Number Cannot Be Reused While It Is Open
+                    if (OperatingSystem.IsWindows())
+                        _ = process.SafeHandle;
+
+                    // The Start Time Is Read Again Just Before The Kill, So A Process That Took Over The Number Meanwhile Is Not Killed
                     long? startTime = OperatingSystem.IsWindows() ? process.StartTime.ToUniversalTime().Ticks : ProcessStartTime.Of(processID);
 
                     if (startTime != previous.StartTime)

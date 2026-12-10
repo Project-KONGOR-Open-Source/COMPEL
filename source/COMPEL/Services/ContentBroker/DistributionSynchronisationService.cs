@@ -148,11 +148,13 @@ public sealed class DistributionSynchronisationService : BackgroundService
                 {
                     logger.LogWarning("Proceeding With The Existing Local Distribution At {InstallationDirectory}", InstallationDirectory);
 
+                    // A Synchronisation That Failed After Fetching The Manifest Has Already Taken The CDN's Version, Which The Accepted Local Distribution Need Not Be, So That Version Is Recovered Like An Unknown One
+                    DistributionVersion = UnknownDistributionVersion;
+
                     ready.TrySetResult();
 
                     // The Manifest Fetch Is What Failed When The Version Is Still Unknown, So It Is Retried In The Background Rather Than Left Unknown For The Life Of The Process
-                    if (DistributionVersion == UnknownDistributionVersion)
-                        await RecoverDistributionVersion(stoppingToken).ConfigureAwait(false);
+                    await RecoverDistributionVersion(stoppingToken).ConfigureAwait(false);
 
                     break;
                 }
@@ -211,12 +213,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
 
                 logger.LogInformation("INIT: Manifest Lists {Count} File(s) For Executable Version {VersionExecutable} With Resources Version {VersionResources}", manifest.Files.Count, manifest.VersionExecutable, manifest.VersionResources);
 
-                // The Match Servers Run The Same Executable As Their Match Server Manager
-                if (await ContentBroker.LocalFileMatchesManifest(manifest, InstallationDirectory, HeroesOfNewerthExecutable.FileName, stoppingToken).ConfigureAwait(false))
-                    DistributionVersion = manifest.VersionExecutable;
-
-                else
-                    logger.LogWarning("FAIL: The Local Match Server Manager Differs From The CDN's Executable Version {VersionExecutable}; The Version Stays Unknown And Pongs Will Advertise {Version} Until The Next Synchronisation", manifest.VersionExecutable, UnknownDistributionVersion);
+                await TakeVersionOfTheLocalBuild(manifest, stoppingToken).ConfigureAwait(false);
 
                 return;
             }
@@ -237,6 +234,24 @@ public sealed class DistributionSynchronisationService : BackgroundService
                 logger.LogDebug("FAIL: {ExceptionType} :: {Message}", exception.GetType().Name, exception.Message);
             }
         }
+    }
+
+    /// <summary>
+    ///     Takes the manifest's executable version only when the local match server manager is that build, compared without writing anything, and returns whether it was taken.
+    ///     The match servers run the same executable as their match server manager.
+    /// </summary>
+    private async Task<bool> TakeVersionOfTheLocalBuild(Manifest manifest, CancellationToken cancellationToken)
+    {
+        if (await ContentBroker.LocalFileMatchesManifest(manifest, InstallationDirectory, HeroesOfNewerthExecutable.FileName, cancellationToken).ConfigureAwait(false))
+        {
+            DistributionVersion = manifest.VersionExecutable;
+
+            return true;
+        }
+
+        logger.LogWarning("FAIL: The Local Match Server Manager Differs From The CDN's Executable Version {VersionExecutable}; The Version Stays Unknown And Pongs Will Advertise {Version} Until The Next Synchronisation", manifest.VersionExecutable, UnknownDistributionVersion);
+
+        return false;
     }
 
     /// <summary>
@@ -363,27 +378,32 @@ public sealed class DistributionSynchronisationService : BackgroundService
         }
     }
 
+    private Task RecoverDistributionVersion(CancellationToken stoppingToken)
+        => RecoverDistributionVersion(cancellationToken => ContentBroker.FetchManifest(Variant, options.Host, cancellationToken), Task.Delay, stoppingToken);
+
     /// <summary>
-    ///     Retries the manifest fetch until the distribution version is known, for the case where the fetch failed and the existing local distribution was accepted.
+    ///     Retries the manifest fetch until the CDN answers, for the case where the fetch failed and the existing local distribution was accepted.
     ///     Only the manifest is fetched, never the files, because the match server manager may already be running against this installation by the time this runs.
+    ///     The CDN's version is taken only when the local match server manager is the CDN's build, so pongs never advertise a build that does not run.
     ///     Each failed attempt is logged at debug level so a long outage does not flood the log; the ping responder rebuilds its template as soon as the version arrives.
     /// </summary>
-    private async Task RecoverDistributionVersion(CancellationToken stoppingToken)
+    internal async Task RecoverDistributionVersion(Func<CancellationToken, Task<Manifest>> fetchManifest, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken stoppingToken)
     {
         logger.LogWarning("FAIL: The Distribution Version Is Unknown; Pongs Will Advertise {Version} Until The Manifest Can Be Fetched", UnknownDistributionVersion);
 
         while (stoppingToken.IsCancellationRequested is false && DistributionVersion == UnknownDistributionVersion)
         {
-            try { await Task.Delay(VersionRecoveryDelay, stoppingToken).ConfigureAwait(false); }
+            try { await delay(VersionRecoveryDelay, stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
 
             try
             {
-                Manifest manifest = await ContentBroker.FetchManifest(Variant, options.Host, stoppingToken).ConfigureAwait(false);
+                Manifest manifest = await fetchManifest(stoppingToken).ConfigureAwait(false);
 
-                DistributionVersion = manifest.VersionExecutable;
+                if (await TakeVersionOfTheLocalBuild(manifest, stoppingToken).ConfigureAwait(false))
+                    logger.LogInformation("INIT: Executable Version {Version} Was Recovered Without Synchronising", manifest.VersionExecutable);
 
-                logger.LogInformation("INIT: Executable Version {Version} Was Recovered Without Synchronising", manifest.VersionExecutable);
+                return;
             }
 
             catch (OperationCanceledException)
