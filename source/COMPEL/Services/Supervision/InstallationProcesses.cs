@@ -22,10 +22,6 @@ public sealed class InstallationProcesses : IInstallationProcesses
     private string? canonicalExecutablePath;
     private readonly ILogger<InstallationProcesses> logger;
 
-    public InstallationProcesses(DistributionSynchronisationService distribution, ILogger<InstallationProcesses> logger) : this(distribution.ManagerExecutablePath, logger)
-    {
-    }
-
     public InstallationProcesses(string executablePath, ILogger<InstallationProcesses> logger)
     {
         this.executablePath = executablePath;

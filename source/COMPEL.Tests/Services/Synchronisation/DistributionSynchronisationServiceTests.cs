@@ -1,3 +1,5 @@
+using COMPEL.Tests.Services.Supervision;
+
 namespace COMPEL.Tests.Services.Synchronisation;
 
 /// <summary>
@@ -31,7 +33,7 @@ public sealed class DistributionSynchronisationServiceTests
     {
         CDNOptions options = new () { Synchronisation = false, Host = "https://10.255.255.1/" };
 
-        DistributionSynchronisationService service = new (Options.Create(options), NullLogger<DistributionSynchronisationService>.Instance);
+        DistributionSynchronisationService service = new (Options.Create(options), new FixedInstallationProcesses(), NullLogger<DistributionSynchronisationService>.Instance);
 
         using CancellationTokenSource cancellation = new (TimeSpan.FromSeconds(10));
 
@@ -48,5 +50,34 @@ public sealed class DistributionSynchronisationServiceTests
         }
 
         await service.StopAsync(CancellationToken.None);
+    }
+
+    // A Test Build Is A Development Build, Whose Start-Up Never Synchronises, So The Start-Up Synchronisation Of A Host That Synchronises Is Run Directly
+    // The Host Is Deliberately Unreachable, So Readiness Cannot Depend On It Answering
+    [Test]
+    public async Task Running_Match_Servers_Skip_The_Start_Up_Synchronisation_And_Open_The_Readiness_Gate()
+    {
+        CDNOptions options = new () { Host = "https://10.255.255.1/" };
+
+        DistributionSynchronisationService service = new (Options.Create(options), new FixedInstallationProcesses(4242), NullLogger<DistributionSynchronisationService>.Instance);
+
+        using CancellationTokenSource stopping = new ();
+        using CancellationTokenSource cancellation = new (TimeSpan.FromSeconds(10));
+
+        Task startUp = service.SynchroniseAtStartUp(stopping.Token);
+
+        try
+        {
+            await service.WaitUntilReady(cancellation.Token);
+
+            await Assert.That(service.SynchronisationState).IsEqualTo("Skipped (Match Servers Running)");
+        }
+
+        finally
+        {
+            stopping.Cancel();
+
+            await startUp;
+        }
     }
 }

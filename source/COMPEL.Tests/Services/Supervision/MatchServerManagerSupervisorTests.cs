@@ -77,7 +77,7 @@ public sealed class MatchServerManagerSupervisorTests
         return new MatchServerManagerSupervisor
         (
             managerOptions,
-            new DistributionSynchronisationService(Options.Create(new CDNOptions()), NullLogger<DistributionSynchronisationService>.Instance),
+            new DistributionSynchronisationService(Options.Create(new CDNOptions()), installationProcesses, NullLogger<DistributionSynchronisationService>.Instance),
             new UDPProxyService(managerOptions, ports, NullLogger<UDPProxyService>.Instance),
             new AddressResolver(managerOptions, NullLogger<AddressResolver>.Instance),
             new ArtefactsLocator(managerOptions),

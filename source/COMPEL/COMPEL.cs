@@ -1,3 +1,11 @@
+// A COMPEL Started Again After It Ended Unexpectedly Is Told Which Match Server Manager It Left Running, Which Its First Launch Ends
+// The Variable Leaves COMPEL's Environment At Once, So Neither The Match Server Manager Nor The Update Script Inherits It
+const string previousManagerVariable = "COMPEL_PREVIOUS_MANAGER";
+
+PreviousManager? previousManager = PreviousManager.Parse(Environment.GetEnvironmentVariable(previousManagerVariable));
+
+Environment.SetEnvironmentVariable(previousManagerVariable, null);
+
 // Configuration Is A Single Self-Describing "COMPEL.json" File Beside The Executable; On First Run It Is Created With Defaults And The Process Stops So The Operator Can Configure It
 // This Path Runs Before The Logger Exists Because The Release Workflow Runs The Published Binary Once To Generate The Shipped Configuration File And Fails If Anything Else Is Left Behind
 if (ConfigurationLoader.Exists() is false)
@@ -102,9 +110,12 @@ if (SingleInstanceGuard.TryAcquire(lockFilePath, out SingleInstanceGuard singleI
     return;
 }
 
+string managerExecutablePath = Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName);
+
 // Check For A Newer COMPEL Release And Offer To Self-Update Before Any Services Start
 // This Runs After The Single-Instance Lock So No Other COMPEL Process Holds The Files The Update Script Replaces; An Accepted Update Exits Into The Update Script And Never Returns
-await UpdateGate.CheckForUpdates(logger, singleInstanceGuard);
+// The Host's Logging Does Not Exist Yet; Listing The Installation's Processes Logs Only Below The Level The Host Shows
+await UpdateGate.CheckForUpdates(logger, singleInstanceGuard, new InstallationProcesses(managerExecutablePath, NullLogger<InstallationProcesses>.Instance));
 
 // "CreateSlimBuilder" Initialises The Host With Only The Features Native AOT Needs, Keeping The Published Binary Small
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
@@ -153,11 +164,15 @@ builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
 builder.Services.AddSingleton(serviceProvider => new PortPlan(serviceProvider.GetRequiredService<IOptions<MatchServerManagerOptions>>().Value));
 builder.Services.AddSingleton<AddressResolver>();
 builder.Services.AddSingleton<ArtefactsLocator>();
-builder.Services.AddSingleton<IInstallationProcesses, InstallationProcesses>();
+builder.Services.AddSingleton<IInstallationProcesses>(serviceProvider => new InstallationProcesses(managerExecutablePath, serviceProvider.GetRequiredService<ILogger<InstallationProcesses>>()));
 builder.Services.AddSingleton<DistributionSynchronisationService>();
 builder.Services.AddSingleton<MatchServerManagerSupervisor>();
 builder.Services.AddSingleton<UDPProxyService>();
 builder.Services.AddSingleton<UDPPingResponder>();
+
+// Registered Only When One Was Named; Without It, The Supervisor Takes None
+if (previousManager is not null)
+    builder.Services.AddSingleton(previousManager);
 
 // Hosted Services; The Stateful Singletons Are Re-Registered As Hosted Services So The Control Plane And The Health Checks Can Resolve Them To Read Their Live State
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<DistributionSynchronisationService>());

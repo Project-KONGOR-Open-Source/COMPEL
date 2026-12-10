@@ -17,6 +17,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
     private static readonly TimeSpan VersionRecoveryDelay = TimeSpan.FromMinutes(1);
 
     private readonly CDNOptions options;
+    private readonly IInstallationProcesses installationProcesses;
     private readonly ILogger<DistributionSynchronisationService> logger;
     private readonly SemaphoreSlim gate = new (1, 1);
     private readonly TaskCompletionSource ready = new (TaskCreationOptions.RunContinuationsAsynchronously);
@@ -36,9 +37,10 @@ public sealed class DistributionSynchronisationService : BackgroundService
 
     private volatile bool synchronising;
 
-    public DistributionSynchronisationService(IOptions<CDNOptions> options, ILogger<DistributionSynchronisationService> logger)
+    public DistributionSynchronisationService(IOptions<CDNOptions> options, IInstallationProcesses installationProcesses, ILogger<DistributionSynchronisationService> logger)
     {
         this.options = options.Value;
+        this.installationProcesses = installationProcesses;
         this.logger = logger;
 
         Variant = ResolveServerVariant(this.options);
@@ -92,19 +94,24 @@ public sealed class DistributionSynchronisationService : BackgroundService
         // Mirroring The Launcher's Location Guard, A Development Environment Is Never Synchronised; The Mirror's Deletion Pass Would Otherwise Remove Development Artefacts That Are Not Part Of The Distribution
         if (LocationGuard.AssessLocationSafety(InstallationDirectory).Verdict is not LocationSafetyVerdict.Safe)
         {
-            logger.LogInformation("SKIP: Synchronisation Skipped (Development Environment)");
+            await SkipStartUpSynchronisation("Development Environment", stoppingToken).ConfigureAwait(false);
 
-            SynchronisationState = "Skipped (Development Environment)";
+            return;
+        }
 
-            ready.TrySetResult();
+        await SynchroniseAtStartUp(stoppingToken).ConfigureAwait(false);
+    }
 
-            // Synchronisation Is Still Enabled Here; Only The Mirroring Is Skipped, So The Version Is Worth Resolving
-            // It Is Resolved After The Ready Gate Rather Than Before It, So An Unreachable CDN Delays Nothing; The Ping Responder Rebuilds Its Template As Soon As The Version Arrives
-            try { await ResolveDistributionVersionWithoutSynchronising(stoppingToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) { return; }
-
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
+    /// <summary>
+    ///     The start-up synchronisation of a host that synchronises, retried until every file has been transferred or an existing local distribution is accepted.
+    ///     It is skipped while any process of the installation runs, so the match server manager and every match server always run one build.
+    /// </summary>
+    internal async Task SynchroniseAtStartUp(CancellationToken stoppingToken)
+    {
+        // A COMPEL Started Again After It Ended Unexpectedly Finds Its Match Servers Still Running, And Passes Them On To Its Match Server Manager
+        if (installationProcesses.List().Count > 0)
+        {
+            await SkipStartUpSynchronisation("Match Servers Running", stoppingToken).ConfigureAwait(false);
 
             return;
         }
@@ -155,6 +162,23 @@ public sealed class DistributionSynchronisationService : BackgroundService
         }
 
         // Remain Alive So The Control Plane Can Resolve This Singleton For On-Demand Synchronisations And Status Reporting
+        try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task SkipStartUpSynchronisation(string reason, CancellationToken stoppingToken)
+    {
+        logger.LogInformation("SKIP: Synchronisation Skipped ({Reason})", reason);
+
+        SynchronisationState = $"Skipped ({reason})";
+
+        ready.TrySetResult();
+
+        // Synchronisation Is Still Enabled Here; Only The Mirroring Is Skipped, So The Version Is Worth Resolving
+        // It Is Resolved After The Ready Gate Rather Than Before It, So An Unreachable CDN Delays Nothing; The Ping Responder Rebuilds Its Template As Soon As The Version Arrives
+        try { await ResolveDistributionVersionWithoutSynchronising(stoppingToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+
         try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
     }

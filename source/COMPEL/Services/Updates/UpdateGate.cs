@@ -11,9 +11,18 @@ internal static class UpdateGate
     /// <summary>
     ///     The console equivalent of the launcher's update dialog: the operator is prompted with <c>[U]pdate / [N]ot Now</c> and a countdown, with any key other than <c>U</c>, the countdown elapsing, or a non-interactive console all treated as "Not Now".
     /// </summary>
-    public static async Task CheckForUpdates(Logger logger, SingleInstanceGuard singleInstanceGuard)
+    public static async Task CheckForUpdates(Logger logger, SingleInstanceGuard singleInstanceGuard, IInstallationProcesses installationProcesses)
     {
         logger.Log(LogCategory.Version, $"Current Version: {VersionChecker.CurrentVersionDisplay}");
+
+        // A Newer COMPEL Would Launch The Build Already Running, Since The Synchronisation Is Skipped While Any Process Of The Installation Runs, So The Check Waits For A Start With None Running
+        if (installationProcesses.List().Count > 0)
+        {
+            logger.Log(LogCategory.Version, "Update Check Skipped (Match Servers Running)");
+
+            return;
+        }
+
         logger.Log(LogCategory.Version, "Checking For Updates ...");
 
         VersionCheckResult result;
