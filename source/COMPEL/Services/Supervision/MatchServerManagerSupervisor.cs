@@ -9,12 +9,16 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 {
     private static readonly TimeSpan RestartBackoff = TimeSpan.FromSeconds(5);
 
+    // A Kill Works Asynchronously, So The Match Server Manager Is Given This Long To Go Before The Next Launch Lists The Installation's Processes
+    private static readonly TimeSpan KillExitLimit = TimeSpan.FromSeconds(2);
+
     private readonly MatchServerManagerOptions options;
     private readonly DistributionSynchronisationService distribution;
     private readonly UDPProxyService proxy;
     private readonly AddressResolver addressResolver;
     private readonly ArtefactsLocator artefacts;
     private readonly IInstallationProcesses installationProcesses;
+    private readonly IHostApplicationLifetime applicationLifetime;
     private readonly ILogger<MatchServerManagerSupervisor> logger;
 
     private readonly SemaphoreSlim reconcileSignal = new (0, int.MaxValue);
@@ -23,9 +27,10 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private volatile bool desiredRunning = true;
     private volatile bool managerRunning;
     private Process? managerProcess;
+    private int? replacedManagerID;
     private long lastAttemptTicks;
 
-    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, ILogger<MatchServerManagerSupervisor> logger)
+    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, IHostApplicationLifetime applicationLifetime, ILogger<MatchServerManagerSupervisor> logger)
     {
         this.options = options.Value;
         this.distribution = distribution;
@@ -33,6 +38,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         this.addressResolver = addressResolver;
         this.artefacts = artefacts;
         this.installationProcesses = installationProcesses;
+        this.applicationLifetime = applicationLifetime;
         this.logger = logger;
 
         Ports = ports;
@@ -51,6 +57,14 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     public bool DesiredRunning => desiredRunning;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // The Host Stops The Web Server Before This Service, And The Web Server Waits For A Restart Still Being Answered, So The Supervision Follows The Application's Stop Instead, And Nothing Is Launched Once COMPEL Is Stopping
+        using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, applicationLifetime.ApplicationStopping);
+
+        await Supervise(stopping.Token).ConfigureAwait(false);
+    }
+
+    private async Task Supervise(CancellationToken stoppingToken)
     {
         logger.LogInformation("Waiting For The Match Server Distribution To Be Ready");
 
@@ -145,7 +159,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
         try
         {
-            // Once The Host Is Stopping Nothing More Is Launched, Even After A Restart That Held The Gate Until Now; The End After The Host's Stop Ends Whatever Runs
+            // Once COMPEL Is Stopping Nothing More Is Launched, Even After A Restart That Held The Gate Until Now; The End After The Host's Stop Ends Whatever Runs
             if (stoppingToken.IsCancellationRequested)
                 return;
 
@@ -223,8 +237,10 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         catch (Exception exception) { logger.LogWarning(exception, "Could Not Write The Custom Configuration File Into {Directory}", distribution.InstallationDirectory); }
 
         // Every Process Of The Installation Still Running Is Passed On, And The New Match Server Manager Takes Back Those That Are Its Match Servers
-        // No Match Server Manager This Supervisor Launched Is Among Them: A Launch Follows Only Its Exit, Or A Stop Or Restart That Ended It And Swept The Installation
-        IReadOnlyList<int> survivors = installationProcesses.List();
+        // A Launch Follows The Previous Match Server Manager's Exit, Or A Stop Or Restart That Ended It; One That Was Still Running After Its Kill Is Left Out, This Once
+        IReadOnlyList<int> survivors = Survivors(installationProcesses.List(), replacedManagerID);
+
+        replacedManagerID = null;
 
         if (survivors.Count > 0)
             logger.LogInformation("Passing This Installation's Surviving Processes ({Survivors}) To The Match Server Manager", string.Join(", ", survivors));
@@ -284,6 +300,12 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     }
 
     /// <summary>
+    ///     The installation's running processes to pass on to a new match server manager: every one but the match server manager being replaced, when it was still running after its kill.
+    /// </summary>
+    internal static IReadOnlyList<int> Survivors(IReadOnlyList<int> installationProcesses, int? replacedManagerID)
+        => [.. installationProcesses.Where(processID => processID != replacedManagerID)];
+
+    /// <summary>
     ///     Ends everything: asks the match server manager to quit, waits for it to exit, kills its process tree if it does not, and always sweeps every process of the installation that is left.
     ///     A deliberate end is not logged as an unexpected exit; with no match server manager running, only the sweep is left to do.
     /// </summary>
@@ -294,22 +316,38 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         if (process is not null)
             process.Exited -= OnProcessExited;
 
+        bool swept = false;
+
         try
         {
-            if (process is null || process.HasExited)
+            try
             {
-                installationProcesses.KillAll();
+                if (process is not null && process.HasExited is false)
+                {
+                    logger.LogInformation("Stopping The Match Server Manager (Process {ProcessID})", process.Id);
 
-                return;
+                    await ManagerEnding.EndEverything(() => RequestQuit(process.Id), process.WaitForExit, () =>
+                    {
+                        if (process.HasExited)
+                            return;
+
+                        process.Kill(entireProcessTree: true);
+                        process.WaitForExit(KillExitLimit);
+                    }, () =>
+                    {
+                        swept = true;
+
+                        installationProcesses.KillAll();
+                    }, logger).ConfigureAwait(false);
+                }
             }
 
-            logger.LogInformation("Stopping The Match Server Manager (Process {ProcessID})", process.Id);
-
-            await ManagerEnding.EndEverything(() => RequestQuit(process.Id), process.WaitForExit, () =>
+            finally
             {
-                if (process.HasExited is false)
-                    process.Kill(entireProcessTree: true);
-            }, installationProcesses.KillAll, logger).ConfigureAwait(false);
+                // The Sweep Holds On Every Path: Without A Match Server Manager Running, And When Something Threw Before The End Reached It
+                if (swept is false)
+                    installationProcesses.KillAll();
+            }
         }
 
         catch (Exception exception)
@@ -322,8 +360,26 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
             // Cleared Only Once Everything Has Ended, So A Synchronisation Is Still Refused While The Match Server Manager Quits
             managerRunning = false;
 
-            process?.Dispose();
+            if (process is not null)
+            {
+                // A Match Server Manager Still Running After Its Kills Is Not Passed On To The Next One As A Survivor
+                if (IsStillRunning(process))
+                {
+                    logger.LogWarning("The Match Server Manager (Process {ProcessID}) Is Still Running After It Was Killed", process.Id);
+
+                    replacedManagerID = process.Id;
+                }
+
+                process.Dispose();
+            }
         }
+    }
+
+    // A Process Whose State Cannot Be Read Counts As Running, So It Is Never Passed On
+    private static bool IsStillRunning(Process process)
+    {
+        try { return process.HasExited is false; }
+        catch (Exception) { return true; }
     }
 
     // The Folder Is Worked Out At Each End, So A Folder The Engine Would Refuse Fails Only The Request, Which Then Falls Back To The Kill

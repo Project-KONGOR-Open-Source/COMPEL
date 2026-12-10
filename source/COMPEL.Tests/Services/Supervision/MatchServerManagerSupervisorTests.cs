@@ -1,0 +1,122 @@
+namespace COMPEL.Tests.Services.Supervision;
+
+/// <summary>
+///     Verifies the parts of the supervisor that need no match server manager: when the supervision ends, what the end sweeps, and which processes are passed on to a new match server manager.
+/// </summary>
+public sealed class MatchServerManagerSupervisorTests
+{
+    [Test]
+    public async Task Supervision_Ends_As_Soon_As_The_Application_Starts_Stopping()
+    {
+        RecordingInstallationProcesses installationProcesses = new ();
+        StoppableLifetime applicationLifetime = new ();
+
+        using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, applicationLifetime);
+
+        // The Distribution Is Never Ready And The Host's Stopping Token Is Never Cancelled Here, So Only The Application's Stop Can End The Supervision
+        await supervisor.StartAsync(CancellationToken.None);
+
+        applicationLifetime.StopApplication();
+
+        Task supervision = supervisor.ExecuteTask ?? throw new InvalidOperationException("The Supervision Did Not Start");
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(async () => await supervision.WaitAsync(TimeSpan.FromSeconds(10))).ThrowsNothing();
+            await Assert.That(installationProcesses.ListCount).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    public async Task Ending_Everything_Without_A_Manager_Still_Sweeps()
+    {
+        RecordingInstallationProcesses installationProcesses = new ();
+
+        using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime());
+
+        await supervisor.EndEverything();
+
+        await Assert.That(installationProcesses.SweepCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task The_Manager_Being_Replaced_Is_Not_Passed_On()
+    {
+        IReadOnlyList<int> survivors = MatchServerManagerSupervisor.Survivors([101, 202, 303], 202);
+
+        await Assert.That(string.Join(",", survivors)).IsEqualTo("101,303");
+    }
+
+    [Test]
+    public async Task Without_A_Manager_Left_Running_Every_Process_Is_Passed_On()
+    {
+        IReadOnlyList<int> survivors = MatchServerManagerSupervisor.Survivors([101, 202], null);
+
+        await Assert.That(string.Join(",", survivors)).IsEqualTo("101,202");
+    }
+
+    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime)
+    {
+        MatchServerManagerOptions options = new ()
+        {
+            UserName             = "KONGOR",
+            Password             = "secret",
+            Instances            = 2,
+            WarmInstancesTarget  = 2,
+            Gateway              = "kongor.net",
+            Location             = "EU",
+            ServerNamePrefix     = "KONGOR ARENA",
+            UseProxy             = false,
+            PortRangeOffset      = 0,
+            RuntimeArtefactsPath = "DEFAULT"
+        };
+
+        IOptions<MatchServerManagerOptions> managerOptions = Options.Create(options);
+        PortPlan ports = new (options);
+
+        return new MatchServerManagerSupervisor
+        (
+            managerOptions,
+            new DistributionSynchronisationService(Options.Create(new CDNOptions()), NullLogger<DistributionSynchronisationService>.Instance),
+            new UDPProxyService(managerOptions, ports, NullLogger<UDPProxyService>.Instance),
+            new AddressResolver(managerOptions, NullLogger<AddressResolver>.Instance),
+            new ArtefactsLocator(managerOptions),
+            installationProcesses,
+            ports,
+            applicationLifetime,
+            NullLogger<MatchServerManagerSupervisor>.Instance
+        );
+    }
+
+    private sealed class RecordingInstallationProcesses : IInstallationProcesses
+    {
+        private int listCount;
+        private int sweepCount;
+
+        public int ListCount => Volatile.Read(ref listCount);
+
+        public int SweepCount => Volatile.Read(ref sweepCount);
+
+        public IReadOnlyList<int> List()
+        {
+            Interlocked.Increment(ref listCount);
+
+            return [];
+        }
+
+        public void KillAll() => Interlocked.Increment(ref sweepCount);
+    }
+
+    private sealed class StoppableLifetime : IHostApplicationLifetime
+    {
+        private readonly CancellationTokenSource stopping = new ();
+
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => stopping.Token;
+
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication() => stopping.Cancel();
+    }
+}

@@ -32,7 +32,7 @@ public sealed class Logger
 
         lock (FileLock)
         {
-            // Once Its Terminal Has Hung Up, Linux Fails Every Terminal Write, While The Log File Still Takes The Entry
+            // Once Its Terminal Has Hung Up, Linux Fails Every Terminal Write, Here And Below, While The Log File Still Takes The Entry
             try { Console.WriteLine(entry); }
             catch (IOException) { }
 
@@ -48,7 +48,8 @@ public sealed class Logger
                 {
                     fileWriteFailureReported = true;
 
-                    Console.WriteLine($@"COMPEL Could Not Write To Its Log File ""{FilePath}"": {exception.Message}");
+                    try { Console.WriteLine($@"COMPEL Could Not Write To Its Log File ""{FilePath}"": {exception.Message}"); }
+                    catch (IOException) { }
                 }
             }
         }

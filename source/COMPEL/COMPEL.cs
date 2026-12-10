@@ -188,35 +188,39 @@ try
 
     bool masterServerReachable;
 
-    // Linux Can Deliver One Signal Twice, With Both Handlers Running At Once, So Whatever A Stop Handler Does Once Is Guarded By This Flag
-    int stopRequested = 0;
+    // Linux Can Deliver One Signal Twice, With Both Handlers Running At Once, So Whatever A Stop Handler Does Once Is Guarded By A Flag
+    // The Wait And The Host Have One Each, So A Handler Of The Wait That Runs Late Cannot Swallow A Stop Of The Host
+    int waitStopRequested = 0;
+    int hostStopRequested = 0;
 
-    // The Stop Signals Cancel The Wait Here; The Registrations End With It, So The Host's Own Handling Applies Once It Runs; A Stop Signal That Lands After The Last Request Succeeded Still Counts, So It Is Checked Before COMPEL Starts
-    using (CancellationTokenSource waitCancellation = new ())
+    // Never Disposed, Since A Handler Dispatched Before Its Registration Ended Can Still Run Afterwards
+    CancellationTokenSource waitCancellation = new ();
+
+    void CancelWait(PosixSignalContext context)
     {
-        void CancelWait(PosixSignalContext context)
-        {
-            context.Cancel = true;
+        context.Cancel = true;
 
-            if (Interlocked.Exchange(ref stopRequested, 1) is 0)
-                waitCancellation.Cancel();
-        }
+        if (Interlocked.Exchange(ref waitStopRequested, 1) is 0)
+            waitCancellation.Cancel();
+    }
 
-        using PosixSignalRegistration interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, CancelWait);
-        using PosixSignalRegistration quit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, CancelWait);
-        using PosixSignalRegistration terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, CancelWait);
-        using PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, CancelWait);
-
+    // The Stop Signals Cancel The Wait Here; The Registrations End With It, So The Host's Own Handling Applies Once It Runs
+    using (PosixSignalRegistration interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, CancelWait))
+    using (PosixSignalRegistration quit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, CancelWait))
+    using (PosixSignalRegistration terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, CancelWait))
+    using (PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, CancelWait))
+    {
         masterServerReachable = await MasterServerProbe.WaitUntilReachable(masterServerClient, configuration.MasterServer.Value, Task.Delay, (attempt, delay) =>
         {
             logger.Log(LogCategory.Initialise, $@"The Master Server At ""{MasterServerProbe.HealthAddress(configuration.MasterServer.Value)}"" Is Not Reachable Yet; Trying Again In {delay.TotalSeconds} Second(s)");
 
             if (attempt is 0)
                 logger.Log(LogCategory.Initialise, @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
-        }, waitCancellation.Token) && waitCancellation.IsCancellationRequested is false;
+        }, waitCancellation.Token);
     }
 
-    if (masterServerReachable is false)
+    // A Stop Signal That Lands After The Last Request Succeeded Still Counts, So The Flag Is Read Once The Registrations Have Ended
+    if (masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0)
     {
         singleInstanceGuard.Dispose();
 
@@ -241,7 +245,7 @@ try
     {
         context.Cancel = true;
 
-        if (Interlocked.Exchange(ref stopRequested, 1) is 0)
+        if (Interlocked.Exchange(ref hostStopRequested, 1) is 0)
             application.Lifetime.StopApplication();
     });
 
