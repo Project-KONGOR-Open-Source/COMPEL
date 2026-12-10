@@ -392,7 +392,10 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         managerRunning = false;
 
         if (desiredRunning)
+        {
             LogExit(sender);
+            CrashedManagerLog.Keep(artefacts.ManagerDirectory, DateTime.UtcNow, logger);
+        }
 
         reconcileSignal.Release();
     }
