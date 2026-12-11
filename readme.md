@@ -77,7 +77,14 @@ The synchronisation at start-up, and the check for a newer COMPEL, are skipped w
 
 ### Several Installations
 
-Several installations may run under one user, each from its own directory. Each needs its own `RuntimeArtefactsPath` and its own `ManagementInterfacePort`, and nothing checks either: two installations that share them overwrite each other's logs or fail to bind. The engine's control plane sockets of each installation are kept apart by the installation's directory.
+Several installations may run on one machine, each from its own directory. A second installation needs its own:
+
+- `PortRangeOffset`, larger than the first installation's `Instances`, so that its ping port, which comes first, stays clear of the first installation's match server ports;
+- host account (`UserName` and `Password`), because NEXUS tells match server managers and match servers apart by their host account, so two installations that share one replace each other's sessions;
+- `ManagementInterfacePort`, which `PortRangeOffset` does not move;
+- `RuntimeArtefactsPath`, because by default two installations under one user write into the same user directory.
+
+Nothing checks `ManagementInterfacePort` or `RuntimeArtefactsPath`: two installations that share them fail to bind or overwrite each other's logs. The engine's control plane sockets of each installation are kept apart by the installation's directory.
 
 ## Management Interface
 
