@@ -61,7 +61,7 @@ COMPEL starts as two processes in one console window. Running its executable sta
 
 ### Stopping
 
-Ctrl+C, Ctrl+Break, closing the console window, and a stop signal each stop COMPEL, and a stop ends everything: the match server manager, every match server (matches in progress included), and the Uptime Sentry Service. A stop, a restart, and a synchronisation end the installation's processes in this order:
+Ctrl+C, Ctrl+Break, closing the console window, and a stop signal each stop COMPEL, and a stop ends everything: the match server manager, every match server (matches in progress included), and the Uptime Sentry Service. A stop and a restart end the installation's processes in this order:
 
 1. COMPEL asks the match server manager to quit through the engine's control plane, and waits for it to exit.
 2. If the manager does not answer or does not exit in time, COMPEL kills it, with its process tree.
