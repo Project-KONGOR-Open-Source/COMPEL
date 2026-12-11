@@ -228,7 +228,7 @@ try
             waitCancellation.Cancel();
     }
 
-    // The Stop Signals Cancel The Wait Here; The Registrations End When COMPEL Goes On To Start Its Host, So The Host's Own Handling Applies Once It Runs
+    // The Stop Signals Cancel The Wait Here; The Registrations End Only Once The Host Has Started, Since The Host Registers Its Own Stop Signals As It Starts, So No Moment Is Left Without A Handler
     // After A Stop They Last Until COMPEL Has Ended, So A Second Stop, Such As The One The Uptime Sentry Service Passes On, Cannot End It First
     PosixSignalRegistration[] waitRegistrations =
     [
@@ -246,18 +246,7 @@ try
             logger.Log(LogCategory.Initialise, @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
     }, waitCancellation.Token);
 
-    bool stoppedWhileWaiting = masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0;
-
-    if (stoppedWhileWaiting is false)
-    {
-        foreach (PosixSignalRegistration registration in waitRegistrations)
-            registration.Dispose();
-
-        // A Stop Signal That Lands After The Last Request Succeeded Still Counts, So The Flag Is Read Again Once The Registrations Have Ended
-        stoppedWhileWaiting = Volatile.Read(ref waitStopRequested) is not 0;
-    }
-
-    if (stoppedWhileWaiting)
+    if (masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0)
     {
         singleInstanceGuard.Dispose();
 
@@ -287,6 +276,13 @@ try
     });
 
     await application.StartAsync();
+
+    foreach (PosixSignalRegistration registration in waitRegistrations)
+        registration.Dispose();
+
+    // A Stop Signal That Lands After The Last Request Succeeded Still Counts, So The Flag Is Read Again Once The Registrations Have Ended, And The Host, Which Has Started By Now, Is Stopped
+    if (Volatile.Read(ref waitStopRequested) is not 0)
+        application.Lifetime.StopApplication();
 
     // The Host's Stop Throws The Exception Of A Hosted Service That Faulted, Which The Handlers Below Would Take For A Start-Up Failure, So The Wait Has A Handler Of Its Own
     bool waitThrew = false;
