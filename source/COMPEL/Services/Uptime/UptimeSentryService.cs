@@ -104,7 +104,7 @@ internal static class UptimeSentryService
 
             // Written Before The Start, So It Never Meets The New COMPEL's Own Writes To The Log File, Whose First One Fails COMPEL's Start If The Two Collide
             if (previousExitCode is int exitCode)
-                ServiceLogger.Log(LogCategory.Sentry, $"The Uptime Sentry Service Started COMPEL Again After It Ended With Exit Code {exitCode}");
+                ServiceLogger.Log(LogCategory.Sentry, $"The Uptime Sentry Service Is Starting COMPEL Again After It Ended With Exit Code {exitCode}");
 
             try
             {
