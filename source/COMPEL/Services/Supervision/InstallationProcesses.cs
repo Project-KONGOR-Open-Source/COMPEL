@@ -45,7 +45,7 @@ public sealed class InstallationProcesses : IInstallationProcesses
             process.Kill(entireProcessTree: true);
         });
 
-    // A Process's Executable Path Has Its Links Resolved, Which Is Why The Installation's Folder Is Canonicalised The Same Way; It Is Worked Out Once It Succeeds, Because The Folder May Not Exist Before Synchronisation, And Until Then The Path As Given Is Compared
+    // Linux Reports A Process's Executable Path With Its Links Resolved, While Windows Reports The Path The Process Was Started By, So The Installation's Folder Is Canonicalised, And So Is Each Process's That Differs As Reported; It Is Worked Out Once It Succeeds, Because The Folder May Not Exist Before Synchronisation, And Until Then The Path As Given Is Compared
     private string ExpectedPath()
     {
         if (canonicalExecutablePath is not null)
@@ -82,7 +82,7 @@ public sealed class InstallationProcesses : IInstallationProcesses
             {
                 string? modulePath = process.MainModule?.FileName;
 
-                if (string.Equals(modulePath, expectedPath, comparison) is false)
+                if (modulePath is null || IsExpectedPath(modulePath, expectedPath, comparison) is false)
                     continue;
 
                 action(process);
@@ -98,5 +98,19 @@ public sealed class InstallationProcesses : IInstallationProcesses
                 process.Dispose();
             }
         }
+    }
+
+    // Only A Process With The Executable's Name Gets This Far, And Only One Whose Path Differs As Reported Has Its Folder Canonicalised, So The Cost Stays With The Few Candidates
+    private static bool IsExpectedPath(string modulePath, string expectedPath, StringComparison comparison)
+    {
+        if (string.Equals(modulePath, expectedPath, comparison))
+            return true;
+
+        string? folder = Path.GetDirectoryName(modulePath);
+
+        if (folder is null)
+            return false;
+
+        return string.Equals(Path.Combine(InstallationCode.CanonicalFolder(folder), Path.GetFileName(modulePath)), expectedPath, comparison);
     }
 }

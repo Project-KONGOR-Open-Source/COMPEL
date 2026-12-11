@@ -72,8 +72,11 @@ public sealed class InstallationProcessesTests
         }
     }
 
+    // COMPEL Is Configured With The Path It Launches By, So The Link Is Configured Either Way; Windows Reports The Path A Process Was Started By, And Linux Its Resolved Path
     [Test]
-    public async Task An_Installation_Reached_Through_A_Link_Is_Still_Matched()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_Installation_Reached_Through_A_Link_Is_Still_Matched(bool launchedThroughTheLink)
     {
         string scratch = Directory.CreateTempSubdirectory("installation-processes-").FullName;
         string executableName = HeroesOfNewerthExecutable.FileName;
@@ -101,7 +104,9 @@ public sealed class InstallationProcessesTests
             Directory.CreateSymbolicLink(link, installation);
         }
 
-        using Process process = Process.Start(new ProcessStartInfo(Path.Combine(installation, executableName), standInArguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Stand-In Could Not Be Started");
+        string launchFolder = launchedThroughTheLink ? link : installation;
+
+        using Process process = Process.Start(new ProcessStartInfo(Path.Combine(launchFolder, executableName), standInArguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Stand-In Could Not Be Started");
 
         try
         {
