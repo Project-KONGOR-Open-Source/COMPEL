@@ -326,8 +326,9 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     /// <summary>
     ///     At the first launch, ends the match server manager a crashed COMPEL left running, when it still runs with the start time it was handed on with.
     ///     It is killed alone, since its match servers are passed on to the new match server manager, and one that may still run after the wait is left out of them.
+    ///     Whatever its end, the console log it left is then kept, since the new match server manager would overwrite it.
     /// </summary>
-    private void EndPreviousManager()
+    internal void EndPreviousManager()
     {
         PreviousManager? previous = previousManager;
 
@@ -337,6 +338,14 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         // Every Later Launch Follows A Match Server Manager This COMPEL Launched
         previousManager = null;
 
+        EndManager(previous);
+
+        // The New Match Server Manager Would Overwrite The Console Log, And The One Still Running After Its Kill May Hold It Open, Which Only Fails The Keep
+        CrashedManagerLog.Keep(artefacts.ManagerDirectory, DateTime.UtcNow, logger);
+    }
+
+    private void EndManager(PreviousManager previous)
+    {
         bool gone = false;
         bool exited = false;
 

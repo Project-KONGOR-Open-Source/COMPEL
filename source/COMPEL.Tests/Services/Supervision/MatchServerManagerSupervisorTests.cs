@@ -107,6 +107,65 @@ public sealed class MatchServerManagerSupervisorTests
         await Assert.That(begun).IsTrue();
     }
 
+    [Test]
+    public async Task A_Launch_After_A_Previous_Manager_Keeps_The_Existing_Console_Log()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        FixedInstallationProcesses installationProcesses = new ();
+
+        try
+        {
+            // No Process Has This Number And Start Time, So The Previous Manager Has Already Gone
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, new PreviousManager(int.MaxValue, 1));
+
+            string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "old manager lines");
+
+            supervisor.EndPreviousManager();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.Exists(Path.Combine(managerDirectory, "console.log"))).IsFalse();
+                await Assert.That(Directory.GetFiles(managerDirectory, "console-crashed-*.log").Length).IsEqualTo(1);
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
+    public async Task A_Launch_Without_A_Previous_Manager_Keeps_Nothing()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        FixedInstallationProcesses installationProcesses = new ();
+
+        try
+        {
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, null);
+
+            string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "lines");
+
+            supervisor.EndPreviousManager();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.Exists(Path.Combine(managerDirectory, "console.log"))).IsTrue();
+                await Assert.That(Directory.GetFiles(managerDirectory, "console-crashed-*.log").Length).IsEqualTo(0);
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    private static void RemoveDirectory(string directory)
+    {
+        try { Directory.Delete(directory, true); }
+        catch (IOException) { }
+    }
+
     private static DistributionSynchronisationService Distribution(IInstallationProcesses installationProcesses)
         => new (Options.Create(new CDNOptions()), installationProcesses, NullLogger<DistributionSynchronisationService>.Instance);
 
@@ -114,6 +173,9 @@ public sealed class MatchServerManagerSupervisorTests
         => Supervisor(installationProcesses, applicationLifetime, Distribution(installationProcesses));
 
     private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution)
+        => Supervisor(installationProcesses, applicationLifetime, distribution, "DEFAULT", null);
+
+    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution, string runtimeArtefactsPath, PreviousManager? previousManager)
     {
         MatchServerManagerOptions options = new ()
         {
@@ -126,7 +188,7 @@ public sealed class MatchServerManagerSupervisorTests
             ServerNamePrefix     = "KONGOR ARENA",
             UseProxy             = false,
             PortRangeOffset      = 0,
-            RuntimeArtefactsPath = "DEFAULT"
+            RuntimeArtefactsPath = runtimeArtefactsPath
         };
 
         IOptions<MatchServerManagerOptions> managerOptions = Options.Create(options);
@@ -142,7 +204,8 @@ public sealed class MatchServerManagerSupervisorTests
             installationProcesses,
             ports,
             applicationLifetime,
-            NullLogger<MatchServerManagerSupervisor>.Instance
+            NullLogger<MatchServerManagerSupervisor>.Instance,
+            previousManager
         );
     }
 

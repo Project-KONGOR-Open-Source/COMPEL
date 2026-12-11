@@ -1,7 +1,7 @@
 namespace COMPEL.Services.Supervision;
 
 /// <summary>
-///     Keeps the console log of a match server manager that ended unexpectedly, which the engine would otherwise overwrite when the next manager starts.
+///     Keeps the console log of a match server manager that ended unexpectedly, or that a COMPEL restarted after its own crash ended, which the engine would otherwise overwrite when the next manager starts.
 /// </summary>
 public static class CrashedManagerLog
 {
