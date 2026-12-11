@@ -83,6 +83,17 @@ public sealed class SentryDecisionTests
     }
 
     [Test]
+    public async Task A_Failed_Start_Is_Tried_Again_Like_An_End_Soon_After_The_Start()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(SentryDecision.Decide(exitCode: null, toldToStop: false, TimeSpan.Zero, TimeSpan.Zero)).IsEqualTo((SentryOutcome.Restart, TimeSpan.FromSeconds(2)));
+            await Assert.That(SentryDecision.Decide(exitCode: null, toldToStop: false, TimeSpan.Zero, TimeSpan.FromSeconds(2))).IsEqualTo((SentryOutcome.Restart, TimeSpan.FromSeconds(4)));
+            await Assert.That(SentryDecision.Decide(exitCode: null, toldToStop: true, TimeSpan.Zero, TimeSpan.FromSeconds(2)).Outcome).IsEqualTo(SentryOutcome.End);
+        }
+    }
+
+    [Test]
     public async Task A_Long_Run_Resets_The_Delay()
     {
         using (Assert.Multiple())

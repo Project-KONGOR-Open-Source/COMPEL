@@ -37,7 +37,7 @@ internal static class UptimeSentryService
     private static extern int SendSignal(int processID, int signal);
 
     /// <summary>
-    ///     Starts COMPEL with the service's own arguments, and starts it again after each end that was neither deliberate nor followed by a stop, then ends the installation's processes, unless another COMPEL holds the installation, and returns zero.
+    ///     Starts COMPEL with the service's own arguments, and starts it again after each end that was neither deliberate nor followed by a stop, and after each start that failed, then ends the installation's processes, unless another COMPEL holds the installation, and returns zero.
     ///     A closed window or terminal runs the same end inside its handler, after which Windows ends the service itself.
     /// </summary>
     public static int Run(string[] arguments)
@@ -51,8 +51,10 @@ internal static class UptimeSentryService
         TimeSpan delay = TimeSpan.Zero;
         int? previousExitCode = null;
 
-        while (RunCOMPEL(arguments, previousExitCode) is (int exitCode, TimeSpan ranFor))
+        while (true)
         {
+            (int? exitCode, TimeSpan ranFor) = RunCOMPEL(arguments, previousExitCode);
+
             (SentryOutcome outcome, TimeSpan nextDelay) = SentryDecision.Decide(exitCode, IsToldToStop, ranFor, delay);
 
             if (outcome is SentryOutcome.End)
@@ -62,7 +64,9 @@ internal static class UptimeSentryService
             StopRequested.Wait(nextDelay);
 
             delay = nextDelay;
-            previousExitCode = exitCode;
+
+            // A Failed Start Keeps The Exit Code Of The Last COMPEL That Ran, Which The Next Start's Line Names
+            previousExitCode = exitCode ?? previousExitCode;
         }
 
         End();
@@ -70,8 +74,8 @@ internal static class UptimeSentryService
         return 0;
     }
 
-    // Starts COMPEL Unless The Service Has Been Told To Stop, And Waits For Its End; Returns NULL When It Was Not Started, After Which The Service Ends As After A Stop
-    private static (int ExitCode, TimeSpan RanFor)? RunCOMPEL(string[] arguments, int? previousExitCode)
+    // Starts COMPEL Unless The Service Has Been Told To Stop, And Waits For Its End; Returns No Exit Code When It Was Not Started, After Which The Service Ends If It Was Told To Stop, And Otherwise Tries Again As After A Crash Soon After A Start
+    private static (int? ExitCode, TimeSpan RanFor) RunCOMPEL(string[] arguments, int? previousExitCode)
     {
         // Each COMPEL Gets A Pipe Of Its Own, Whose End It Finds In Its Environment
         using AnonymousPipeServerStream pipe = new (PipeDirection.In, HandleInheritability.Inheritable);
@@ -96,7 +100,7 @@ internal static class UptimeSentryService
         lock (Gate)
         {
             if (IsToldToStop)
-                return null;
+                return (null, TimeSpan.Zero);
 
             // Written Before The Start, So It Never Meets The New COMPEL's Own Writes To The Log File, Whose First One Fails COMPEL's Start If The Two Collide
             if (previousExitCode is int exitCode)
@@ -111,7 +115,7 @@ internal static class UptimeSentryService
             {
                 ServiceLogger.Log(LogCategory.Sentry, $"The Uptime Sentry Service Could Not Start COMPEL: {exception.Message}");
 
-                return null;
+                return (null, TimeSpan.Zero);
             }
 
             compel?.Dispose();

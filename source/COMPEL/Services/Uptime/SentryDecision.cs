@@ -25,8 +25,9 @@ internal static class SentryDecision
     ///     Ends the service after COMPEL's deliberate end, after a start refused because another COMPEL holds the installation, and once the service has been told to stop, whatever COMPEL's exit code.
     ///     Otherwise starts COMPEL again: first after the shortest delay, then after twice the previous delay each time COMPEL ended soon after its start, up to the longest delay, and after the shortest delay again once COMPEL ran long.
     ///     A <paramref name="previousDelay"/> of zero means COMPEL has not been started again yet.
+    ///     An <paramref name="exitCode"/> of NULL means COMPEL could not be started, which counts as an end soon after its start.
     /// </summary>
-    public static (SentryOutcome Outcome, TimeSpan Delay) Decide(int exitCode, bool toldToStop, TimeSpan ranFor, TimeSpan previousDelay)
+    public static (SentryOutcome Outcome, TimeSpan Delay) Decide(int? exitCode, bool toldToStop, TimeSpan ranFor, TimeSpan previousDelay)
     {
         if (toldToStop || exitCode is ExitCodes.DeliberateEnd or ExitCodes.InstallationHeldElsewhere)
             return (SentryOutcome.End, TimeSpan.Zero);
