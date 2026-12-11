@@ -52,7 +52,7 @@ COMPEL does not require elevated privileges. It needs write access to its instal
 
 ## Crashes And Stopping
 
-COMPEL starts as two processes in one console window. Running its executable starts the Uptime Sentry Service, which starts the real COMPEL as its child in the same terminal and waits for it. The service has no settings, no HTTP interface, and no output but one line, in the terminal and in `COMPEL.log`, each time it starts COMPEL again.
+COMPEL starts as two processes in one console window. Running its executable starts the Uptime Sentry Service, which starts the real COMPEL as its child in the same terminal and waits for it. The service has no settings, no HTTP interface, and no output but a line, in the terminal and in `COMPEL.log`, each time it starts COMPEL again, and another if that start fails.
 
 - **A crash of the match server manager** ends no match. COMPEL starts a new manager after its usual backoff, and passes it the processes of the installation that are still running. Each match server that survived is taken back by the new manager, so its match carries on and its players can rejoin.
 - **A crash of COMPEL** ends no match either. The Uptime Sentry Service starts COMPEL again after a delay that grows while COMPEL keeps failing soon after its start, and the new COMPEL takes the matches back in the same way. The delays are held in `source/COMPEL/Services/Uptime/SentryDecision.cs`.

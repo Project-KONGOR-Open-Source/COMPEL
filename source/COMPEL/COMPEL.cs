@@ -229,7 +229,7 @@ try
     }
 
     // The Stop Signals Cancel The Wait Here; The Registrations End Only Once The Host Has Started, Since The Host Registers Its Own Stop Signals As It Starts, So No Moment Is Left Without A Handler
-    // After A Stop They Last Until COMPEL Has Ended, So A Second Stop, Such As The One The Uptime Sentry Service Passes On, Cannot End It First
+    // A Stop Heard During The Wait Keeps Them Until COMPEL Has Ended, So A Second Stop, Such As The One The Uptime Sentry Service Passes On, Cannot End It First; After The Wait, The Host's Own Handlers Guard Against A Second Stop
     PosixSignalRegistration[] waitRegistrations =
     [
         PosixSignalRegistration.Create(PosixSignal.SIGINT, CancelWait),
