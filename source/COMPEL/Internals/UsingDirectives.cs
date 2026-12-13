@@ -18,6 +18,7 @@ global using Microsoft.Extensions.Diagnostics.HealthChecks;
 global using Microsoft.Extensions.FileSystemGlobbing;
 global using Microsoft.Extensions.Logging.Abstractions;
 global using Microsoft.Extensions.Options;
+global using Microsoft.Win32.SafeHandles;
 
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;

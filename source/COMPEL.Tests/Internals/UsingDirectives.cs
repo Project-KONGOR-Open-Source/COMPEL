@@ -26,6 +26,11 @@ global using System.Net;
 global using System.Net.Sockets;
 global using System.Reflection;
 global using System.Runtime.InteropServices;
+global using System.Runtime.Versioning;
 global using System.Security.Cryptography;
 global using System.Text;
+global using System.Text.Json;
 global using System.Text.RegularExpressions;
+
+global using TUnit.Assertions.Enums;
+global using TUnit.Core.Enums;
