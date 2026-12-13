@@ -407,7 +407,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     }
 
     /// <summary>
-    ///     Ends everything: asks the match server manager to quit, waits for it to exit, kills its process tree if it does not, and always sweeps every process of the installation that is left.
+    ///     Ends everything: asks the match server manager to quit and waits for it to exit, then briefly for its match servers; kills its process tree if it does not exit; and always sweeps every process of the installation that is left.
     ///     A deliberate end is not logged as an unexpected exit; with no match server manager running, only the sweep is left to do.
     /// </summary>
     private async Task StopProcess()
@@ -434,12 +434,12 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
                         process.Kill(entireProcessTree: true);
                         process.WaitForExit(KillExitLimit);
-                    }, () =>
+                    }, () => installationProcesses.List().Count > 0, () =>
                     {
                         swept = true;
 
                         installationProcesses.KillAll();
-                    }, logger).ConfigureAwait(false);
+                    }, TimeProvider.System, logger).ConfigureAwait(false);
                 }
             }
 
