@@ -65,6 +65,33 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
+    public async Task Keeping_The_Error_Stream_File_Again_Replaces_Its_Copy_With_What_The_Survivors_Wrote_Since()
+    {
+        string directory = ScratchDirectory();
+
+        try
+        {
+            string path = Path.Combine(directory, "error-stream.log");
+            File.WriteAllText(path, "crashed lines");
+
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+
+            File.AppendAllText(path, " survivor lines");
+
+            CrashedManagerLog.KeepErrorStreamAgain(directory, ExitedAt, NullLogger.Instance);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.ReadAllText(path)).IsEqualTo("crashed lines survivor lines");
+                await Assert.That(Directory.GetFiles(directory, "error-stream-crashed-*.log").Length).IsEqualTo(1);
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream-crashed-2026-12-10-08-30-15-123.log"))).IsEqualTo("crashed lines survivor lines");
+            }
+        }
+
+        finally { RemoveScratchDirectory(directory); }
+    }
+
+    [Test]
     public async Task No_Log_Keeps_Nothing()
     {
         string directory = ScratchDirectory();

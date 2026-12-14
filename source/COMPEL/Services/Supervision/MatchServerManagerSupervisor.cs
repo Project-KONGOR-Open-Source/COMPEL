@@ -35,6 +35,9 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private PreviousManager? previousManager;
     private long lastAttemptTicks;
 
+    // Zero, Or The Time In Ticks At Which The Match Server Manager Whose Files Were Kept Last Ended, Whose Error Stream File The Next Launch Copies Again
+    private long crashedManagerEndTicks;
+
     // A Previous Match Server Manager Is Registered Only When One Was Named, So It Defaults To None; COMPEL Always Registers The Uptime Sentry Service's Channel
     public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, IHostApplicationLifetime applicationLifetime, ILogger<MatchServerManagerSupervisor> logger, PreviousManager? previousManager = null, SentryChannel? sentryChannel = null)
     {
@@ -279,6 +282,9 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
         process.Exited += OnProcessExited;
 
+        // As Late As Possible, So That The Copy Misses Only What Surviving Match Servers Write During The New Match Server Manager's Own Start-Up
+        KeepCrashedManagerErrorStreamAgain();
+
         if (process.Start() is false)
             throw new InvalidOperationException("The Match Server Manager Process Failed To Start");
 
@@ -341,7 +347,28 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         EndManager(previous);
 
         // The New Match Server Manager Would Overwrite The Console Log And Empty The Error Stream File, And The One Still Running After Its Kill May Hold The Log Open, Which Only Fails Its Keep
-        CrashedManagerLog.Keep(artefacts.ManagerDirectory, DateTime.UtcNow, logger);
+        KeepCrashedManagerFiles(DateTime.UtcNow);
+    }
+
+    /// <summary>
+    ///     Keeps the console log and the error stream file of a match server manager that crashed, or that a crashed COMPEL left running, and has the next launch copy the error stream file again, as surviving match servers keep writing to it until the new match server manager empties it.
+    /// </summary>
+    internal void KeepCrashedManagerFiles(DateTime endedAtUTC)
+    {
+        CrashedManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, logger);
+
+        Interlocked.Exchange(ref crashedManagerEndTicks, endedAtUTC.Ticks);
+    }
+
+    /// <summary>
+    ///     Copies the error stream file of the match server manager whose files were kept last again, replacing its copy, so that the copy holds what surviving match servers wrote to it until the new match server manager empties it at its start.
+    /// </summary>
+    internal void KeepCrashedManagerErrorStreamAgain()
+    {
+        long endedAtTicks = Interlocked.Exchange(ref crashedManagerEndTicks, 0);
+
+        if (endedAtTicks is not 0)
+            CrashedManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, new DateTime(endedAtTicks, DateTimeKind.Utc), logger);
     }
 
     private void EndManager(PreviousManager previous)
@@ -500,7 +527,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         if (desiredRunning)
         {
             LogExit(sender);
-            CrashedManagerLog.Keep(artefacts.ManagerDirectory, DateTime.UtcNow, logger);
+            KeepCrashedManagerFiles(DateTime.UtcNow);
         }
 
         reconcileSignal.Release();

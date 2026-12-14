@@ -32,6 +32,13 @@ public static class CrashedManagerLog
         Keep(managerDirectory, ErrorStreamFileName, KeptErrorStreamPrefix, exitedAtUTC, true, logger);
     }
 
+    /// <summary>
+    ///     Copies the error stream file again to the name <see cref="Keep(string, DateTime, ILogger)"/> gave its copy, replacing that copy, just before the next match server manager empties the file, so that the copy also holds what surviving match servers wrote to it until then.
+    ///     Never throws, as keeping the file must not stop the launch.
+    /// </summary>
+    public static void KeepErrorStreamAgain(string managerDirectory, DateTime exitedAtUTC, ILogger logger)
+        => Keep(managerDirectory, ErrorStreamFileName, KeptErrorStreamPrefix, exitedAtUTC, true, logger);
+
     private static void Keep(string managerDirectory, string fileName, string keptPrefix, DateTime exitedAtUTC, bool inPlace, ILogger logger)
     {
         try
@@ -44,7 +51,7 @@ public static class CrashedManagerLog
             string keptName = $"{keptPrefix}{exitedAtUTC.ToUniversalTime():yyyy-MM-dd-HH-mm-ss-fff}{KeptLogExtension}";
 
             if (inPlace)
-                File.Copy(path, Path.Combine(managerDirectory, keptName));
+                File.Copy(path, Path.Combine(managerDirectory, keptName), overwrite: true);
 
             else
                 File.Move(path, Path.Combine(managerDirectory, keptName));
