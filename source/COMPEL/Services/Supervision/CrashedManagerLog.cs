@@ -1,7 +1,7 @@
 namespace COMPEL.Services.Supervision;
 
 /// <summary>
-///     Keeps the console log of a match server manager that ended unexpectedly, or that a COMPEL restarted after its own crash ended, which the engine would otherwise overwrite when the next manager starts.
+///     Keeps the console log and the error stream file of a match server manager that ended unexpectedly, or that a COMPEL restarted after its own crash ended, which the engine would otherwise overwrite or empty when the next manager starts.
 /// </summary>
 public static class CrashedManagerLog
 {
@@ -9,62 +9,78 @@ public static class CrashedManagerLog
 
     private const string KeptLogPrefix = "console-crashed-";
 
+    private const string ErrorStreamFileName = "error-stream.log";
+
+    private const string KeptErrorStreamPrefix = "error-stream-crashed-";
+
     private const string KeptLogExtension = ".log";
 
     /// <summary>
-    ///     The number of kept logs that remain, as COMPEL relaunches a match server manager that keeps failing.
+    ///     The number of kept copies of each file that remain, as COMPEL relaunches a match server manager that keeps failing.
     /// </summary>
     public const int KeptLogLimit = 10;
 
     /// <summary>
-    ///     Renames the console log in the match server manager's directory to a name holding the time at which COMPEL saw the exit, and deletes the oldest kept logs beyond <see cref="KeptLogLimit"/>.
-    ///     Never throws, as keeping the log must not stop the relaunch.
+    ///     Renames the console log in the match server manager's directory, and copies its error stream file, to names holding the time at which COMPEL saw the exit, and deletes the oldest kept copies of each beyond <see cref="KeptLogLimit"/>.
+    ///     The error stream file stays in place, because surviving match servers keep writing to it after the next manager empties it.
+    ///     Never throws, as keeping the files must not stop the relaunch.
     /// </summary>
     public static void Keep(string managerDirectory, DateTime exitedAtUTC, ILogger logger)
     {
+        Keep(managerDirectory, LogFileName, KeptLogPrefix, exitedAtUTC, false, logger);
+
+        Keep(managerDirectory, ErrorStreamFileName, KeptErrorStreamPrefix, exitedAtUTC, true, logger);
+    }
+
+    private static void Keep(string managerDirectory, string fileName, string keptPrefix, DateTime exitedAtUTC, bool inPlace, ILogger logger)
+    {
         try
         {
-            string logPath = Path.Combine(managerDirectory, LogFileName);
+            string path = Path.Combine(managerDirectory, fileName);
 
-            if (File.Exists(logPath) is false)
+            if (File.Exists(path) is false)
                 return;
 
-            string keptName = $"{KeptLogPrefix}{exitedAtUTC.ToUniversalTime():yyyy-MM-dd-HH-mm-ss-fff}{KeptLogExtension}";
+            string keptName = $"{keptPrefix}{exitedAtUTC.ToUniversalTime():yyyy-MM-dd-HH-mm-ss-fff}{KeptLogExtension}";
 
-            File.Move(logPath, Path.Combine(managerDirectory, keptName));
+            if (inPlace)
+                File.Copy(path, Path.Combine(managerDirectory, keptName));
 
-            logger.LogInformation("Kept The Crashed Match Server Manager's Console Log As {FileName}", keptName);
+            else
+                File.Move(path, Path.Combine(managerDirectory, keptName));
+
+            logger.LogInformation("Kept The Crashed Match Server Manager's {FileName} As {KeptName}", fileName, keptName);
         }
 
         catch (Exception exception)
         {
-            logger.LogWarning(exception, "Could Not Keep The Crashed Match Server Manager's Console Log In {Directory}", managerDirectory);
+            logger.LogWarning(exception, "Could Not Keep The Crashed Match Server Manager's {FileName} In {Directory}", fileName, managerDirectory);
         }
 
-        RemoveOldest(managerDirectory, logger);
+        RemoveOldest(managerDirectory, keptPrefix, logger);
     }
 
-    private static void RemoveOldest(string managerDirectory, ILogger logger)
+    private static void RemoveOldest(string managerDirectory, string keptPrefix, ILogger logger)
     {
-        string[] keptLogs;
+        string[] keptFiles;
 
         try
         {
             // The Time In The Name Sorts In Order, So The Oldest Come First
-            keptLogs = Directory.GetFiles(managerDirectory, $"{KeptLogPrefix}*{KeptLogExtension}");
-            Array.Sort(keptLogs, StringComparer.Ordinal);
+            keptFiles = Directory.GetFiles(managerDirectory, $"{keptPrefix}*{KeptLogExtension}");
+            Array.Sort(keptFiles, StringComparer.Ordinal);
         }
 
         catch (Exception exception)
         {
-            logger.LogWarning(exception, "Could Not List The Kept Match Server Manager Console Logs In {Directory}", managerDirectory);
+            logger.LogWarning(exception, "Could Not List The Kept Match Server Manager Files In {Directory}", managerDirectory);
             return;
         }
 
-        foreach (string keptLog in keptLogs.Take(Math.Max(0, keptLogs.Length - KeptLogLimit)))
+        foreach (string keptFile in keptFiles.Take(Math.Max(0, keptFiles.Length - KeptLogLimit)))
         {
-            try { File.Delete(keptLog); }
-            catch (Exception exception) { logger.LogWarning(exception, "Could Not Delete The Old Kept Console Log {FileName}", Path.GetFileName(keptLog)); }
+            try { File.Delete(keptFile); }
+            catch (Exception exception) { logger.LogWarning(exception, "Could Not Delete The Old Kept File {FileName}", Path.GetFileName(keptFile)); }
         }
     }
 }

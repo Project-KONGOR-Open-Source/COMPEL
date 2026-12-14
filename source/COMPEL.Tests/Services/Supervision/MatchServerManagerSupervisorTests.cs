@@ -135,6 +135,35 @@ public sealed class MatchServerManagerSupervisorTests
     }
 
     [Test]
+    public async Task A_Launch_After_A_Previous_Manager_Keeps_The_Existing_Error_Stream_File()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        FixedInstallationProcesses installationProcesses = new ();
+
+        try
+        {
+            // No Process Has This Number And Start Time, So The Previous Manager Has Already Gone
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, new PreviousManager(int.MaxValue, 1));
+
+            string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(Path.Combine(managerDirectory, "error-stream.log"), "old manager lines");
+
+            supervisor.EndPreviousManager();
+
+            string[] kept = Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log");
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(kept.Length).IsEqualTo(1);
+                await Assert.That(kept.Select(File.ReadAllText)).Contains("old manager lines");
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
     public async Task A_Launch_Without_A_Previous_Manager_Keeps_Nothing()
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
@@ -147,6 +176,7 @@ public sealed class MatchServerManagerSupervisorTests
             string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
             Directory.CreateDirectory(managerDirectory);
             File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "lines");
+            File.WriteAllText(Path.Combine(managerDirectory, "error-stream.log"), "lines");
 
             supervisor.EndPreviousManager();
 
@@ -154,6 +184,7 @@ public sealed class MatchServerManagerSupervisorTests
             {
                 await Assert.That(File.Exists(Path.Combine(managerDirectory, "console.log"))).IsTrue();
                 await Assert.That(Directory.GetFiles(managerDirectory, "console-crashed-*.log").Length).IsEqualTo(0);
+                await Assert.That(Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log").Length).IsEqualTo(0);
             }
         }
 

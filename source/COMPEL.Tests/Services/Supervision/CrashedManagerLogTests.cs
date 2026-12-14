@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies that the crashed match server manager's console log is kept under the time of the exit, and that the kept logs stay bounded.
+///     Verifies that the crashed match server manager's console log and error stream file are kept under the time of the exit, and that the kept copies of each stay bounded.
 /// </summary>
 public sealed class CrashedManagerLogTests
 {
@@ -20,7 +20,7 @@ public sealed class CrashedManagerLogTests
         catch (IOException) { }
     }
 
-    private static string KeptName(DateTime time) => $"console-crashed-{time:yyyy-MM-dd-HH-mm-ss-fff}.log";
+    private static string KeptName(string keptPrefix, DateTime time) => $"{keptPrefix}{time:yyyy-MM-dd-HH-mm-ss-fff}.log";
 
     [Test]
     public async Task The_Crashed_Log_Is_Kept_Under_Its_Time()
@@ -44,6 +44,27 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
+    public async Task The_Crashed_Error_Stream_File_Is_Kept_Under_Its_Time_And_Stays_In_Place_For_The_Survivors_That_Write_To_It()
+    {
+        string directory = ScratchDirectory();
+
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "error-stream.log"), "crashed lines");
+
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream.log"))).IsEqualTo("crashed lines");
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream-crashed-2026-12-10-08-30-15-123.log"))).IsEqualTo("crashed lines");
+            }
+        }
+
+        finally { RemoveScratchDirectory(directory); }
+    }
+
+    [Test]
     public async Task No_Log_Keeps_Nothing()
     {
         string directory = ScratchDirectory();
@@ -59,28 +80,30 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
-    public async Task Only_The_Newest_10_Kept_Logs_Remain()
+    [Arguments("console.log", "console-crashed-")]
+    [Arguments("error-stream.log", "error-stream-crashed-")]
+    public async Task Only_The_Newest_10_Kept_Copies_Remain(string fileName, string keptPrefix)
     {
         string directory = ScratchDirectory();
 
         try
         {
             for (int index = 1; index <= 12; index++)
-                File.WriteAllText(Path.Combine(directory, KeptName(ExitedAt.AddHours(-index))), "old");
+                File.WriteAllText(Path.Combine(directory, KeptName(keptPrefix, ExitedAt.AddHours(-index))), "old");
 
-            File.WriteAllText(Path.Combine(directory, "console.log"), "new");
+            File.WriteAllText(Path.Combine(directory, fileName), "new");
 
             CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
 
-            string[] remaining = Directory.GetFiles(directory, "console-crashed-*.log").Select(Path.GetFileName).Order().ToArray()!;
+            string[] remaining = Directory.GetFiles(directory, $"{keptPrefix}*.log").Select(Path.GetFileName).Order().ToArray()!;
 
             using (Assert.Multiple())
             {
                 await Assert.That(remaining.Length).IsEqualTo(10);
-                await Assert.That(remaining).Contains(KeptName(ExitedAt));
-                await Assert.That(remaining).Contains(KeptName(ExitedAt.AddHours(-9)));
-                await Assert.That(remaining).DoesNotContain(KeptName(ExitedAt.AddHours(-10)));
-                await Assert.That(remaining).DoesNotContain(KeptName(ExitedAt.AddHours(-12)));
+                await Assert.That(remaining).Contains(KeptName(keptPrefix, ExitedAt));
+                await Assert.That(remaining).Contains(KeptName(keptPrefix, ExitedAt.AddHours(-9)));
+                await Assert.That(remaining).DoesNotContain(KeptName(keptPrefix, ExitedAt.AddHours(-10)));
+                await Assert.That(remaining).DoesNotContain(KeptName(keptPrefix, ExitedAt.AddHours(-12)));
             }
         }
 
@@ -88,21 +111,23 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
-    public async Task Other_Files_Are_Never_Removed()
+    [Arguments("console.log", "console-crashed-")]
+    [Arguments("error-stream.log", "error-stream-crashed-")]
+    public async Task Other_Files_Are_Never_Removed(string fileName, string keptPrefix)
     {
         string directory = ScratchDirectory();
 
         try
         {
-            string[] others = ["console-crashed.log", "console-crashed-old.txt", "console-2026.log", "notes.log", "console.log.bak"];
+            string[] others = [$"{keptPrefix.TrimEnd('-')}.log", $"{keptPrefix}old.txt", $"{Path.GetFileNameWithoutExtension(fileName)}-2026.log", "notes.log", $"{fileName}.bak"];
 
             foreach (string other in others)
                 File.WriteAllText(Path.Combine(directory, other), "other");
 
             for (int index = 1; index <= 12; index++)
-                File.WriteAllText(Path.Combine(directory, KeptName(ExitedAt.AddHours(-index))), "old");
+                File.WriteAllText(Path.Combine(directory, KeptName(keptPrefix, ExitedAt.AddHours(-index))), "old");
 
-            File.WriteAllText(Path.Combine(directory, "console.log"), "new");
+            File.WriteAllText(Path.Combine(directory, fileName), "new");
 
             CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
 
@@ -117,19 +142,21 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
-    public async Task A_Rename_That_Fails_Does_Not_Throw()
+    [Arguments("console.log", "console-crashed-")]
+    [Arguments("error-stream.log", "error-stream-crashed-")]
+    public async Task A_Keep_That_Fails_Does_Not_Throw(string fileName, string keptPrefix)
     {
         string directory = ScratchDirectory();
 
         try
         {
-            string logPath = Path.Combine(directory, "console.log");
-            File.WriteAllText(logPath, "held");
+            string path = Path.Combine(directory, fileName);
+            File.WriteAllText(path, "held");
 
-            // An Existing Directory Of The Target's Name Makes The Rename Fail On Every Platform, While A Held File Would Only Do So On Windows
-            Directory.CreateDirectory(Path.Combine(directory, "console-crashed-2026-12-10-08-30-15-123.log"));
+            // An Existing Directory Of The Target's Name Makes The Keep Fail On Every Platform, While A Held File Would Not Make It Fail Everywhere
+            Directory.CreateDirectory(Path.Combine(directory, KeptName(keptPrefix, ExitedAt)));
 
-            using FileStream held = new (logPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            using FileStream held = new (path, FileMode.Open, FileAccess.Read, FileShare.None);
 
             Exception? thrown = null;
 
@@ -139,7 +166,7 @@ public sealed class CrashedManagerLogTests
             using (Assert.Multiple())
             {
                 await Assert.That(thrown).IsNull();
-                await Assert.That(File.Exists(logPath)).IsTrue();
+                await Assert.That(File.Exists(path)).IsTrue();
             }
         }
 
