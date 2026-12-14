@@ -56,7 +56,7 @@ COMPEL starts as two processes in one console window. Running its executable sta
 
 - **A crash of the match server manager** ends no match. COMPEL starts a new manager after its usual backoff, and passes it the processes of the installation that are still running. Each match server that survived is taken back by the new manager, so its match carries on and its players can rejoin.
 - **A crash of COMPEL** ends no match either. The Uptime Sentry Service starts COMPEL again after a delay that grows while COMPEL keeps failing soon after its start, and the new COMPEL takes the matches back in the same way. The delays are held in `source/COMPEL/Services/Uptime/SentryDecision.cs`.
-- **The console log** of a crashed match server manager, or of one that a COMPEL restarted after its own crash ended, is kept beside the new manager's log under a name with the time of the crash, and only the most recent are kept. `source/COMPEL/Services/Supervision/CrashedManagerLog.cs` holds how many.
+- **The console log and the error stream file** of a crashed match server manager, or of one that a COMPEL restarted after its own crash ended, are kept beside the new manager's under names with the time of the crash, and only the most recent of each are kept. The error stream file itself stays in place, since the match servers that survived keep writing to it once the new manager has emptied it. `source/COMPEL/Services/Supervision/CrashedManagerLog.cs` holds how many.
 - **A deliberate end** is any end COMPEL chooses itself: a stop, a first run that wrote `COMPEL.json`, a configuration that fails its checks, a self-update, or a COMPEL refused because another one runs from the same directory. The Uptime Sentry Service ends with it and starts nothing again. A refused COMPEL leaves the installation alone, so the matches of the COMPEL that runs there play on. `source/COMPEL/Constants/ExitCodes.cs` holds the exit codes.
 
 ### Stopping
@@ -70,6 +70,8 @@ Ctrl+C, Ctrl+Break, closing the console window, and a stop signal each stop COMP
 The limit on the manager's answer is held in `source/COMPEL/Services/Supervision/ManagerEnding.cs`. Closing the console window, a hang-up, and logging off force the end instead: everything ends within a few seconds, so a match's replay may be cut short, and closing the window ends a stop that a match server which never exits holds. A stop records no player leaves for the matches it ends. Killing the Uptime Sentry Service by force is not supported.
 
 On Windows, COMPEL must run in a console, because Windows can send Ctrl+C only to a program that has one; running it without one is not supported. On Linux, stop signals need no terminal.
+
+On Linux, the match server manager runs apart from COMPEL's terminal, as on Windows it runs in a console window of its own: the terminal shows only COMPEL's lines, and the keys typed there, Ctrl+C included, reach only COMPEL. `console.sh`, which the match server distribution puts in COMPEL's installation directory, lists and reaches the match server manager, its fork server, and each match server. Their own lines are in their log files, and what any of them writes straight to its error stream, such as a library's own messages, is kept in the error stream file beside the match server manager's console log. A dropped SSH session is a hang-up, which forces the end as above, unless COMPEL runs under a terminal multiplexer, such as `tmux`, or as a service.
 
 ### Synchronisation While Match Servers Run
 
