@@ -167,12 +167,13 @@ public sealed class MatchServerManagerSupervisorTests
     public async Task A_Launch_After_A_Previous_Manager_Copies_Its_Error_Stream_File_Again_Just_Before_The_New_Manager_Starts()
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
         FixedInstallationProcesses installationProcesses = new ();
 
         try
         {
             // No Process Has This Number And Start Time, So The Previous Manager Has Already Gone
-            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, new PreviousManager(int.MaxValue, 1));
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, new PreviousManager(int.MaxValue, 1));
 
             string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
             string errorStreamPath = Path.Combine(managerDirectory, "error-stream.log");
@@ -184,7 +185,7 @@ public sealed class MatchServerManagerSupervisorTests
             // A Surviving Match Server Writes On Until The New Manager Empties The File At Its Start
             File.AppendAllText(errorStreamPath, " survivor lines");
 
-            supervisor.KeepCrashedManagerErrorStreamAgain();
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
 
             string[] kept = Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log");
 
@@ -202,23 +203,24 @@ public sealed class MatchServerManagerSupervisorTests
     public async Task A_Crashed_Managers_Error_Stream_File_Is_Copied_Again_Just_Before_The_Next_Manager_Starts()
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
         FixedInstallationProcesses installationProcesses = new ();
 
         try
         {
-            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, null);
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, null);
 
             string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
             string errorStreamPath = Path.Combine(managerDirectory, "error-stream.log");
             Directory.CreateDirectory(managerDirectory);
             File.WriteAllText(errorStreamPath, "crashed manager lines");
 
-            // As When The Match Server Manager's Unexpected Exit Is Seen, Before The Backoff Delays The Next Launch
-            supervisor.KeepCrashedManagerFiles(DateTime.UtcNow);
+            // The Match Server Manager's Unexpected Exit, Seen Before The Backoff Delays The Next Launch
+            supervisor.OnProcessExited(null, EventArgs.Empty);
 
             File.AppendAllText(errorStreamPath, " survivor lines");
 
-            supervisor.KeepCrashedManagerErrorStreamAgain();
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
 
             string[] kept = Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log");
 
@@ -233,22 +235,107 @@ public sealed class MatchServerManagerSupervisorTests
     }
 
     [Test]
-    public async Task A_Launch_Without_A_Previous_Manager_Keeps_Nothing()
+    public async Task A_Launch_That_Fails_To_Start_The_Manager_Leaves_The_Error_Stream_File_To_Be_Copied_Again_At_The_Next_Launch()
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
         FixedInstallationProcesses installationProcesses = new ();
 
         try
         {
-            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, null);
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, null);
+
+            string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
+            string errorStreamPath = Path.Combine(managerDirectory, "error-stream.log");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(errorStreamPath, "crashed manager lines");
+
+            supervisor.OnProcessExited(null, EventArgs.Empty);
+
+            File.AppendAllText(errorStreamPath, " survivor lines");
+
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
+
+            // No Manager Started To Empty The File, So The Surviving Match Servers Write On Until The Next Launch
+            File.AppendAllText(errorStreamPath, " later survivor lines");
+
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
+
+            string[] kept = Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log");
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(kept.Length).IsEqualTo(1);
+                await Assert.That(kept.Select(File.ReadAllText)).Contains("crashed manager lines survivor lines later survivor lines");
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
+    [ExcludeOn(OS.Windows)]
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_Launch_That_Starts_The_Manager_Leaves_Nothing_To_Copy_Again_At_The_Next_Launch()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
+        RecordingInstallationProcesses installationProcesses = new ();
+
+        try
+        {
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, null);
+
+            string managerDirectory = Path.Combine(runtimeDirectory, ".HON", "server-manager");
+            string errorStreamPath = Path.Combine(managerDirectory, "error-stream.log");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(errorStreamPath, "crashed manager lines");
+
+            supervisor.OnProcessExited(null, EventArgs.Empty);
+
+            // A Stand-In For The Manager, Which Runs Until It Is Ended
+            Directory.CreateDirectory(installationDirectory);
+            File.WriteAllText(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "#!/bin/sh\nexec sleep infinity\n");
+
+            supervisor.ServerAddress = "127.0.0.1";
+
+            try { supervisor.LaunchProcess(CancellationToken.None); }
+            finally { await supervisor.EndEverything(); }
+
+            // The New Manager Emptied The File At Its Start And Wrote Its Own Lines, Which Belong To No Crashed Manager
+            File.WriteAllText(errorStreamPath, "new manager lines");
+
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
+
+            string[] kept = Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log");
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(kept.Length).IsEqualTo(1);
+                await Assert.That(kept.Select(File.ReadAllText)).Contains("crashed manager lines");
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
+    public async Task A_Launch_Without_A_Previous_Manager_Keeps_Nothing()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
+        FixedInstallationProcesses installationProcesses = new ();
+
+        try
+        {
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, null);
 
             string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
             Directory.CreateDirectory(managerDirectory);
             File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "lines");
             File.WriteAllText(Path.Combine(managerDirectory, "error-stream.log"), "lines");
 
-            supervisor.EndPreviousManager();
-            supervisor.KeepCrashedManagerErrorStreamAgain();
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
 
             using (Assert.Multiple())
             {
@@ -261,6 +348,16 @@ public sealed class MatchServerManagerSupervisorTests
         finally { RemoveDirectory(runtimeDirectory); }
     }
 
+    // The Executable Is A File The Operating System Cannot Run, So The Launch Goes As Far As Starting The Manager, Which Throws
+    private static void LaunchUnstartable(MatchServerManagerSupervisor supervisor, string installationDirectory)
+    {
+        Directory.CreateDirectory(installationDirectory);
+        File.WriteAllText(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "not an executable");
+
+        supervisor.ServerAddress = "127.0.0.1";
+        supervisor.LaunchProcess(CancellationToken.None);
+    }
+
     private static void RemoveDirectory(string directory)
     {
         try { Directory.Delete(directory, true); }
@@ -268,7 +365,10 @@ public sealed class MatchServerManagerSupervisorTests
     }
 
     private static DistributionSynchronisationService Distribution(IInstallationProcesses installationProcesses)
-        => new (Options.Create(new CDNOptions()), installationProcesses, NullLogger<DistributionSynchronisationService>.Instance);
+        => Distribution(installationProcesses, string.Empty);
+
+    private static DistributionSynchronisationService Distribution(IInstallationProcesses installationProcesses, string installationDirectory)
+        => new (Options.Create(new CDNOptions { InstallationDirectory = installationDirectory }), installationProcesses, NullLogger<DistributionSynchronisationService>.Instance);
 
     private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime)
         => Supervisor(installationProcesses, applicationLifetime, Distribution(installationProcesses));

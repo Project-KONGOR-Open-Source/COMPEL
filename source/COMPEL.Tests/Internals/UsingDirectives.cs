@@ -20,6 +20,7 @@ global using Microsoft.Extensions.Options;
 
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
+global using System.ComponentModel;
 global using System.Diagnostics;
 global using System.IO.Pipes;
 global using System.Net;

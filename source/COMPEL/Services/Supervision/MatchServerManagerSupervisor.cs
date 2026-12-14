@@ -57,7 +57,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
     public PortPlan Ports { get; }
 
-    public string? ServerAddress { get; private set; }
+    public string? ServerAddress { get; internal set; }
 
     // Backed By A Volatile Flag Maintained By The Launch, Exit, And Stop Paths Rather Than Reading "Process.HasExited" Live: The Management Interface And Health Checks Read This From Other Threads, And Touching A "Process" Instance That The Launch Or Stop Path Is Concurrently Disposing Would Throw
     public bool IsRunning => managerRunning;
@@ -218,7 +218,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         }
     }
 
-    private void LaunchProcess(CancellationToken stoppingToken)
+    internal void LaunchProcess(CancellationToken stoppingToken)
     {
         string executable = distribution.ManagerExecutablePath;
 
@@ -283,10 +283,13 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         process.Exited += OnProcessExited;
 
         // As Late As Possible, So That The Copy Misses Only What Surviving Match Servers Write During The New Match Server Manager's Own Start-Up
-        KeepCrashedManagerErrorStreamAgain();
+        long crashedManagerEndedAtTicks = KeepCrashedManagerErrorStreamAgain();
 
         if (process.Start() is false)
             throw new InvalidOperationException("The Match Server Manager Process Failed To Start");
+
+        // Only A Match Server Manager That Started Empties The File, So A Launch That Failed Leaves The Next One To Copy It Again; One That Has Already Exited And Had Its Own Files Kept Is Left Alone
+        Interlocked.CompareExchange(ref crashedManagerEndTicks, 0, crashedManagerEndedAtTicks);
 
         managerProcess = process;
         managerRunning = true;
@@ -353,7 +356,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     /// <summary>
     ///     Keeps the console log and the error stream file of a match server manager that crashed, or that a crashed COMPEL left running, and has the next launch copy the error stream file again, as surviving match servers keep writing to it until the new match server manager empties it.
     /// </summary>
-    internal void KeepCrashedManagerFiles(DateTime endedAtUTC)
+    private void KeepCrashedManagerFiles(DateTime endedAtUTC)
     {
         CrashedManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, logger);
 
@@ -362,13 +365,16 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
     /// <summary>
     ///     Copies the error stream file of the match server manager whose files were kept last again, replacing its copy, so that the copy holds what surviving match servers wrote to it until the new match server manager empties it at its start.
+    ///     Returns the time in ticks at which that match server manager ended, or zero when no copy is due, for the launch to clear once the new match server manager has started.
     /// </summary>
-    internal void KeepCrashedManagerErrorStreamAgain()
+    private long KeepCrashedManagerErrorStreamAgain()
     {
-        long endedAtTicks = Interlocked.Exchange(ref crashedManagerEndTicks, 0);
+        long endedAtTicks = Interlocked.Read(ref crashedManagerEndTicks);
 
         if (endedAtTicks is not 0)
             CrashedManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, new DateTime(endedAtTicks, DateTimeKind.Utc), logger);
+
+        return endedAtTicks;
     }
 
     private void EndManager(PreviousManager previous)
@@ -520,7 +526,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private Task<bool> RequestQuit(int processID)
         => new ControlPlaneClient(InstallationCode.ControlPlaneFolder(distribution.InstallationDirectory)).RequestQuit(processID, ManagerEnding.QuitLimit, CancellationToken.None);
 
-    private void OnProcessExited(object? sender, EventArgs eventArguments)
+    internal void OnProcessExited(object? sender, EventArgs eventArguments)
     {
         managerRunning = false;
 
