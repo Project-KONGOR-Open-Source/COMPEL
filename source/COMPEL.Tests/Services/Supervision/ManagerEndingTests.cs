@@ -6,89 +6,64 @@ namespace COMPEL.Tests.Services.Supervision;
 public sealed class ManagerEndingTests
 {
     [Test]
-    public async Task A_Quit_That_Ends_The_Manager_Skips_The_Kill_But_Not_The_Sweep()
+    public async Task A_Manager_That_Has_Answered_Is_Waited_For_However_Late_It_Exits_And_Nothing_Is_Swept_Before()
     {
         List<string> steps = [];
+        TaskCompletionSource<int> exit = new ();
 
-        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => RecordWait(steps, "check", false), () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance);
-
-        await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "check", "sweep"]));
-    }
-
-    [Test]
-    public async Task A_Failed_Quit_Goes_Straight_To_The_Kill()
-    {
-        List<string> steps = [];
-
-        await ManagerEnding.EndEverything(() => Record(steps, "quit", false), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => RecordWait(steps, "check", true), () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance);
-
-        await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "kill", "sweep"]));
-    }
-
-    [Test]
-    public async Task A_Manager_Still_Running_After_The_Wait_Is_Killed()
-    {
-        List<string> steps = [];
-        TimeSpan waited = TimeSpan.Zero;
-
-        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => { waited = limit; return RecordWait(steps, "wait", false); }, () => steps.Add("kill"), () => RecordWait(steps, "check", true), () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance);
+        Task ending = ManagerEnding.EndEverything(() => Record(steps, "quit", true), () => RecordWait(steps, "wait", exit.Task), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
 
         using (Assert.Multiple())
         {
-            await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "kill", "sweep"]));
-            await Assert.That(waited).IsEqualTo(TimeSpan.FromSeconds(10));
+            await Assert.That(ending.IsCompleted).IsFalse();
+            await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait"]));
         }
+
+        exit.SetResult(0);
+
+        await ending;
     }
 
     [Test]
-    public async Task The_Match_Servers_Of_A_Manager_That_Exited_Are_Waited_For_Until_They_Are_Gone()
+    public async Task The_Sweep_Follows_The_Exit_Of_A_Manager_That_Has_Answered()
     {
         List<string> steps = [];
-        InstantTimeProvider clock = new ();
-        int checks = 0;
+        TaskCompletionSource<int> exit = new ();
 
-        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => RecordWait(steps, "check", ++checks < 3), () => steps.Add("sweep"), clock, NullLogger.Instance);
+        Task ending = ManagerEnding.EndEverything(() => Record(steps, "quit", true), () => RecordWait(steps, "wait", exit.Task), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
 
-        using (Assert.Multiple())
-        {
-            await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "check", "check", "check", "sweep"]));
-            await Assert.That(clock.Elapsed).IsEqualTo(TimeSpan.FromMilliseconds(100));
-        }
+        steps.Add("exit");
+
+        exit.SetResult(0);
+
+        await ending;
+
+        await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "exit", "sweep"]));
     }
 
     [Test]
-    public async Task Match_Servers_Still_Running_At_The_Limit_Are_Swept()
+    public async Task A_Manager_That_Fails_While_Ending_Is_Followed_By_The_Sweep_And_The_Log_Says_So()
     {
         List<string> steps = [];
-        InstantTimeProvider clock = new ();
-        int checks = 0;
+        RecordingLogger logger = new ();
 
-        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => { checks++; return true; }, () => steps.Add("sweep"), clock, NullLogger.Instance);
+        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), () => RecordWait(steps, "wait", Task.FromResult(3)), () => steps.Add("kill"), () => steps.Add("sweep"), logger);
 
         using (Assert.Multiple())
         {
             await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "sweep"]));
-            await Assert.That(clock.Elapsed).IsEqualTo(TimeSpan.FromSeconds(2));
-            await Assert.That(checks).IsEqualTo(41);
+            await Assert.That(logger.Lines).Contains("The Match Server Manager Failed While Ending With Exit Code 3; The Sweep Ends What It Left");
         }
     }
 
     [Test]
-    public async Task A_Manager_That_Did_Not_End_Cleanly_Leaves_No_Wait_For_Its_Match_Servers()
+    public async Task A_Manager_That_Does_Not_Answer_Has_Its_Tree_Killed_Before_The_Sweep()
     {
-        List<string> unanswered = [];
-        List<string> unexited = [];
-        InstantTimeProvider clock = new ();
+        List<string> steps = [];
 
-        await ManagerEnding.EndEverything(() => Record(unanswered, "quit", false), limit => RecordWait(unanswered, "wait", true), () => unanswered.Add("kill"), () => RecordWait(unanswered, "check", true), () => unanswered.Add("sweep"), clock, NullLogger.Instance);
-        await ManagerEnding.EndEverything(() => Record(unexited, "quit", true), limit => RecordWait(unexited, "wait", false), () => unexited.Add("kill"), () => RecordWait(unexited, "check", true), () => unexited.Add("sweep"), clock, NullLogger.Instance);
+        await ManagerEnding.EndEverything(() => Record(steps, "quit", false), () => RecordWait(steps, "wait", Task.FromResult(0)), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
 
-        using (Assert.Multiple())
-        {
-            await Assert.That(string.Join(",", unanswered)).IsEqualTo(string.Join(",", ["quit", "kill", "sweep"]));
-            await Assert.That(string.Join(",", unexited)).IsEqualTo(string.Join(",", ["quit", "wait", "kill", "sweep"]));
-            await Assert.That(clock.Elapsed).IsEqualTo(TimeSpan.Zero);
-        }
+        await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "kill", "sweep"]));
     }
 
     [Test]
@@ -96,19 +71,9 @@ public sealed class ManagerEndingTests
     {
         List<string> steps = [];
 
-        await Assert.That(async () => await ManagerEnding.EndEverything(() => Record(steps, "quit", false), limit => true, () => throw new InvalidOperationException("The Kill Failed"), () => false, () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance)).Throws<InvalidOperationException>();
+        await Assert.That(async () => await ManagerEnding.EndEverything(() => Record(steps, "quit", false), () => Task.FromResult(0), () => throw new InvalidOperationException("The Kill Failed"), () => steps.Add("sweep"), NullLogger.Instance)).Throws<InvalidOperationException>();
 
         await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "sweep"]));
-    }
-
-    [Test]
-    public async Task The_Sweep_Runs_Even_When_Looking_For_The_Match_Servers_Throws()
-    {
-        List<string> steps = [];
-
-        await Assert.That(async () => await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => throw new InvalidOperationException("The Check Failed"), () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance)).Throws<InvalidOperationException>();
-
-        await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "sweep"]));
     }
 
     [Test]
@@ -116,7 +81,7 @@ public sealed class ManagerEndingTests
     {
         List<string> steps = [];
 
-        await ManagerEnding.EndEverything(() => throw new InvalidOperationException("The Quit Failed"), limit => RecordWait(steps, "wait", true), () => steps.Add("kill"), () => RecordWait(steps, "check", true), () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance);
+        await ManagerEnding.EndEverything(() => throw new InvalidOperationException("The Quit Failed"), () => RecordWait(steps, "wait", Task.FromResult(0)), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
 
         await Assert.That(string.Join(",", steps)).IsEqualTo("kill,sweep");
     }
@@ -126,7 +91,7 @@ public sealed class ManagerEndingTests
     {
         List<string> steps = [];
 
-        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), limit => throw new InvalidOperationException("The Wait Failed"), () => steps.Add("kill"), () => RecordWait(steps, "check", true), () => steps.Add("sweep"), TimeProvider.System, NullLogger.Instance);
+        await ManagerEnding.EndEverything(() => Record(steps, "quit", true), () => throw new InvalidOperationException("The Wait Failed"), () => steps.Add("kill"), () => steps.Add("sweep"), NullLogger.Instance);
 
         await Assert.That(string.Join(",", steps)).IsEqualTo("quit,kill,sweep");
     }
@@ -138,10 +103,21 @@ public sealed class ManagerEndingTests
         return Task.FromResult(result);
     }
 
-    private static bool RecordWait(List<string> steps, string step, bool result)
+    private static Task<int> RecordWait(List<string> steps, string step, Task<int> exit)
     {
         steps.Add(step);
 
-        return result;
+        return exit;
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 }

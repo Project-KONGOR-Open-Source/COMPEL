@@ -407,7 +407,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     }
 
     /// <summary>
-    ///     Ends everything: asks the match server manager to quit and waits for it to exit, then briefly for its match servers; kills its process tree if it does not exit; and always sweeps every process of the installation that is left.
+    ///     Ends everything: asks the match server manager to quit and, once it has answered, waits for it to exit, for as long as it takes; kills its process tree if it does not answer; and always sweeps every process of the installation that is left.
     ///     A deliberate end is not logged as an unexpected exit; with no match server manager running, only the sweep is left to do.
     /// </summary>
     private async Task StopProcess()
@@ -427,19 +427,24 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
                 {
                     logger.LogInformation("Stopping The Match Server Manager (Process {ProcessID})", process.Id);
 
-                    await ManagerEnding.EndEverything(() => RequestQuit(process.Id), process.WaitForExit, () =>
+                    await ManagerEnding.EndEverything(() => RequestQuit(process.Id), async () =>
+                    {
+                        await process.WaitForExitAsync().ConfigureAwait(false);
+
+                        return process.ExitCode;
+                    }, () =>
                     {
                         if (process.HasExited)
                             return;
 
                         process.Kill(entireProcessTree: true);
                         process.WaitForExit(KillExitLimit);
-                    }, () => installationProcesses.List().Count > 0, () =>
+                    }, () =>
                     {
                         swept = true;
 
                         installationProcesses.KillAll();
-                    }, TimeProvider.System, logger).ConfigureAwait(false);
+                    }, logger).ConfigureAwait(false);
                 }
             }
 

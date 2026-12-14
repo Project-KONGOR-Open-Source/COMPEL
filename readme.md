@@ -63,11 +63,11 @@ COMPEL starts as two processes in one console window. Running its executable sta
 
 Ctrl+C, Ctrl+Break, closing the console window, and a stop signal each stop COMPEL, and a stop ends everything: the match server manager, every match server (matches in progress included), and the Uptime Sentry Service. A stop and a restart end the installation's processes in this order:
 
-1. COMPEL asks the match server manager to quit through the engine's control plane, and waits for it to exit.
-2. Once the manager has exited, COMPEL waits briefly for its match servers to finish their own shutdown. If the manager does not answer or does not exit in time, COMPEL kills it instead, with its process tree.
-3. COMPEL then sweeps every process of the installation that is left.
+1. COMPEL asks the match server manager to quit through the engine's control plane. The manager orders its match servers to shut down, and exits only once every process it started has exited.
+2. Once the manager has answered, COMPEL waits for it to exit, for as long as it takes, so a match server still finishing its match's replay holds the stop. If the manager does not answer, COMPEL kills it instead, with its process tree.
+3. COMPEL then sweeps every process of the installation that is left, which ends whatever a manager that failed while ending left behind.
 
-The time limits are held in `source/COMPEL/Services/Supervision/ManagerEnding.cs`. A stop records no player leaves for the matches it ends. Killing the Uptime Sentry Service by force is not supported.
+The limit on the manager's answer is held in `source/COMPEL/Services/Supervision/ManagerEnding.cs`. Closing the console window, a hang-up, and logging off force the end instead: everything ends within a few seconds, so a match's replay may be cut short, and closing the window ends a stop that a match server which never exits holds. A stop records no player leaves for the matches it ends. Killing the Uptime Sentry Service by force is not supported.
 
 On Windows, COMPEL must run in a console, because Windows can send Ctrl+C only to a program that has one; running it without one is not supported. On Linux, stop signals need no terminal.
 
