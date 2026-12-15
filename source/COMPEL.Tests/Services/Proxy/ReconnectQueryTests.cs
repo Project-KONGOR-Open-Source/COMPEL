@@ -23,16 +23,18 @@ public sealed class ReconnectQueryTests
     }
 
     /// <summary>
-    ///     The reply as a match server without a watermark sends it: the packet header, the reply command, and the slot time remaining.
+    ///     The reply as a match server without a watermark sends it: the packet header, the reply command, the slot time remaining, and whether the slot still has a connection.
     /// </summary>
-    internal static byte[] Reply(uint slotTimeRemaining)
+    internal static byte[] Reply(uint slotTimeRemaining, bool connected = false)
     {
-        byte[] reply = new byte[8];
+        byte[] reply = new byte[9];
 
         reply[2] = 0x01;
         reply[3] = 0x6F;
 
         BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(4), slotTimeRemaining);
+
+        reply[8] = connected ? (byte)1 : (byte)0;
 
         return reply;
     }
@@ -105,9 +107,11 @@ public sealed class ReconnectQueryTests
     }
 
     [Test]
-    public async Task The_Reply_Is_Recognised_With_And_Without_A_Watermark()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_Reply_Is_Recognised_With_And_Without_A_Watermark(bool connected)
     {
-        byte[] bare = Reply(240000);
+        byte[] bare = Reply(240000, connected);
         byte[] watermarked = new byte[40 + bare.Length];
 
         bare.CopyTo(watermarked, 40);
@@ -120,12 +124,12 @@ public sealed class ReconnectQueryTests
     }
 
     [Test]
-    [Arguments(8, 3, 0x66)]
-    [Arguments(48, 43, 0x66)]
-    [Arguments(7, 3, 0x6F)]
-    [Arguments(9, 3, 0x6F)]
-    [Arguments(47, 43, 0x6F)]
-    [Arguments(49, 43, 0x6F)]
+    [Arguments(9, 3, 0x66)]
+    [Arguments(49, 43, 0x66)]
+    [Arguments(8, 3, 0x6F)]
+    [Arguments(10, 3, 0x6F)]
+    [Arguments(48, 43, 0x6F)]
+    [Arguments(50, 43, 0x6F)]
     public async Task A_Datagram_Of_Another_Length_Or_Command_Is_Not_A_Reply(int length, int commandOffset, int command)
     {
         byte[] datagram = new byte[length];
