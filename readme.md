@@ -40,6 +40,8 @@ All host-facing configuration lives in a single `COMPEL.json` beside the executa
 | `ManagementInterfaceAuthenticationToken` | Bearer token gating the management endpoints. Leave as `...` to disable remote management.                                                                                       |
 | `ManagementInterfacePort`                | TCP port for the HTTP management interface. It is set in `COMPEL.json`, which holds its default.                                                                                 |
 
+The logical processors COMPEL may use are those its processor affinity allows, not a setting in `COMPEL.json`. To limit them, start COMPEL with a processor affinity, with `taskset` on Linux or `start /affinity` on Windows: the Uptime Sentry Service passes it on to COMPEL, which passes it on to the match server manager and its match servers.
+
 ## Running
 
 ```
@@ -56,7 +58,7 @@ COMPEL starts as two processes in one console window. Running its executable sta
 
 - **A crash of the match server manager** ends no match. COMPEL starts a new manager after its usual backoff, and passes it the processes of the installation that are still running. Each match server that survived is taken back by the new manager, so its match carries on and its players can rejoin.
 - **A crash of COMPEL** ends no match either. The Uptime Sentry Service starts COMPEL again after a delay that grows while COMPEL keeps failing soon after its start, and the new COMPEL takes the matches back in the same way. The delays are held in `source/COMPEL/Services/Uptime/SentryDecision.cs`.
-- **The console log and, on Linux, the error stream file** of a crashed match server manager, or of one that a COMPEL restarted after its own crash ended, are kept beside the new manager's under names with the time of the crash, and only the most recent of each are kept. The error stream file itself stays in place, since the match servers that survived keep writing to it once the new manager has emptied it. `source/COMPEL/Services/Supervision/KeptManagerLog.cs` holds how many.
+- **The console log and, on Linux, the error stream file** of a crashed match server manager, of one that exited with code 0 while COMPEL meant it to run, or of one that a COMPEL restarted after its own crash ended, are kept beside the new manager's under names with the time of its end. Those of a match server manager that exited with code 0 are kept under names of their own, as that code does not say whether it crashed, and only the most recent of each file under each kind of name are kept. The error stream file itself stays in place, since the match servers that survived keep writing to it once the new manager has emptied it. `source/COMPEL/Services/Supervision/KeptManagerLog.cs` holds the names and how many.
 - **A deliberate end** is any end COMPEL chooses itself: a stop, a first run that wrote `COMPEL.json`, a configuration that fails its checks, a self-update, or a COMPEL refused because another one runs from the same directory. The Uptime Sentry Service ends with it and starts nothing again. A refused COMPEL leaves the installation alone, so the matches of the COMPEL that runs there play on. `source/COMPEL/Constants/ExitCodes.cs` holds the exit codes.
 
 ### Stopping
