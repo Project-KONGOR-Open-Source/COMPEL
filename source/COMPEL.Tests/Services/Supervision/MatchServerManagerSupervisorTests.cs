@@ -364,7 +364,7 @@ public sealed class MatchServerManagerSupervisorTests
 
             // A Stand-In For The Manager, Which Runs Until It Is Ended
             Directory.CreateDirectory(installationDirectory);
-            File.WriteAllText(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "#!/bin/sh\nexec sleep infinity\n");
+            StandInPrograms.Write(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "#!/bin/sh\nexec sleep infinity\n");
 
             supervisor.ServerAddress = "127.0.0.1";
 

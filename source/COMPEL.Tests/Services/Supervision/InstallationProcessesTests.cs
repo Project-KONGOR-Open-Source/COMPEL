@@ -19,8 +19,8 @@ public sealed class InstallationProcessesTests
         Directory.CreateDirectory(thisInstallation);
         Directory.CreateDirectory(otherInstallation);
 
-        File.Copy(standIn, Path.Combine(thisInstallation, executableName));
-        File.Copy(standIn, Path.Combine(otherInstallation, executableName));
+        StandInPrograms.Copy(standIn, Path.Combine(thisInstallation, executableName));
+        StandInPrograms.Copy(standIn, Path.Combine(otherInstallation, executableName));
 
         using Process thisProcess = Process.Start(new ProcessStartInfo(Path.Combine(thisInstallation, executableName), standInArguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Stand-In Could Not Be Started");
         using Process otherProcess = Process.Start(new ProcessStartInfo(Path.Combine(otherInstallation, executableName), standInArguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new InvalidOperationException("The Stand-In Could Not Be Started");
@@ -88,7 +88,7 @@ public sealed class InstallationProcessesTests
 
         Directory.CreateDirectory(installation);
 
-        File.Copy(standIn, Path.Combine(installation, executableName));
+        StandInPrograms.Copy(standIn, Path.Combine(installation, executableName));
 
         if (OperatingSystem.IsWindows())
         {
