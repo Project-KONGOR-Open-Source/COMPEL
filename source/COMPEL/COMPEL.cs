@@ -148,10 +148,16 @@ builder.Services.AddOptions<MatchServerManagerOptions>().Configure(options =>
     options.PortRangeOffset      = configuration.PortRangeOffset.Value;
     options.RuntimeArtefactsPath = configuration.RuntimeArtefactsPath.Value;
 
-    using Process process = Process.GetCurrentProcess();
+    // On Windows The Match Server Manager Uses One Processor Group, Which COMPEL's Affinity Mask Describes; On Linux It Uses Every Processor COMPEL May Use, Which Only The Kernel's Own List Holds In Full
+    if (OperatingSystem.IsWindows())
+    {
+        using Process process = Process.GetCurrentProcess();
 
-    if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
         options.Processors = ManagerArguments.AllowedProcessors(process.ProcessorAffinity);
+    }
+
+    else if (OperatingSystem.IsLinux())
+        options.Processors = ManagerArguments.AllowedProcessorsOnLinux();
 
     else
         throw new PlatformNotSupportedException("COMPEL Hosts Match Servers On Windows And Linux Only");

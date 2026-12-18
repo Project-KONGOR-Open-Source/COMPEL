@@ -12,6 +12,25 @@ public static class ManagerArguments
         => [.. Enumerable.Range(0, sizeof(long) * 8).Where(processor => ((affinityMask >> processor) & 1) is 1)];
 
     /// <summary>
+    ///     The processors a processor list allows, by index, in ascending order.
+    ///     The list is the kernel's: single processors and ranges of them, such as "0-3", separated by commas.
+    /// </summary>
+    public static IReadOnlyList<int> AllowedProcessors(string processorList)
+        => [.. processorList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).SelectMany(ListedProcessors).Distinct().Order()];
+
+    /// <summary>
+    ///     The processors the kernel lets COMPEL use, from the "Cpus_allowed_list" line of "/proc/self/status", which, unlike the processor affinity mask, holds those above the 64th too.
+    /// </summary>
+    public static IReadOnlyList<int> AllowedProcessorsOnLinux()
+    {
+        const string AllowedListName = "Cpus_allowed_list:";
+
+        string line = File.ReadLines("/proc/self/status").FirstOrDefault(statusLine => statusLine.StartsWith(AllowedListName, StringComparison.Ordinal)) ?? throw new InvalidOperationException(@"The Kernel Does Not List The Processors COMPEL May Use In ""/proc/self/status""");
+
+        return AllowedProcessors(line[AllowedListName.Length..]);
+    }
+
+    /// <summary>
     ///     Builds the argument vector for launching the match server manager: "-manager", "-noconfig", "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager", "-config", "\"directory\"", "-execute", "\"Set ...;Set ...\"", "-masterserver", "host:port", "-ascensionserver", "host:port", "-survivors", "process,process,…" (only when there are survivors), "-controlplane".
     ///     Every value in the "-execute" payload is escaped with <see cref="ConsoleEscaping.Escape"/>, so any character a value holds reaches the match server manager as written.
     ///     The "-execute" payload carries its own literal double quotes because Heroes Of Newerth re-tokenises its command line and requires them; the caller passes the vector verbatim (via <see cref="ProcessStartInfo.ArgumentList"/> on Linux, or joined into <see cref="ProcessStartInfo.Arguments"/> on Windows) so those quotes survive to the process on both platforms.
@@ -92,5 +111,16 @@ public static class ManagerArguments
             // Opens The Match Server Manager's Local Control Socket, Which Lets An Operator Reach The Console
             "-controlplane"
         ];
+    }
+
+    // An Entry Is A Single Processor, Or A Range Of Them From The First To The Last
+    private static IEnumerable<int> ListedProcessors(string entry)
+    {
+        string[] bounds = entry.Split('-');
+
+        int first = int.Parse(bounds[0], NumberStyles.None, CultureInfo.InvariantCulture);
+        int last = int.Parse(bounds[^1], NumberStyles.None, CultureInfo.InvariantCulture);
+
+        return Enumerable.Range(first, last - first + 1);
     }
 }

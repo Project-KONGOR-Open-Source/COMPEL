@@ -167,6 +167,31 @@ public sealed class ManagerArgumentsTests
         await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(affinityMask))).IsEqualTo(processors);
     }
 
+    // The Kernel Separates The List From Its Name With A Tab, Which The Last Case Keeps
+    [Test]
+    [Arguments("0-3", "0,1,2,3")]
+    [Arguments("5", "5")]
+    [Arguments("0-1,4,6-7", "0,1,4,6,7")]
+    [Arguments("62-65,127", "62,63,64,65,127")]
+    [Arguments("\t0-2,8", "0,1,2,8")]
+    public async Task The_Allowed_Processors_Are_Those_Of_The_Kernels_List_In_Order(string processorList, string processors)
+    {
+        await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(processorList))).IsEqualTo(processors);
+    }
+
+    [Test]
+    [ExcludeOn(OS.Windows)]
+    [SupportedOSPlatform("linux")]
+    public async Task The_Kernels_List_Agrees_With_The_Affinity_Mask_Below_The_65th_Processor()
+    {
+        using Process process = Process.GetCurrentProcess();
+
+        IReadOnlyList<int> fromMask = ManagerArguments.AllowedProcessors(process.ProcessorAffinity);
+        IReadOnlyList<int> fromList = ManagerArguments.AllowedProcessorsOnLinux();
+
+        await Assert.That(string.Join(',', fromList.Where(processor => processor < 64))).IsEqualTo(string.Join(',', fromMask));
+    }
+
     [Test]
     public async Task Match_Servers_Start_Only_On_The_Allowed_Processors()
     {
