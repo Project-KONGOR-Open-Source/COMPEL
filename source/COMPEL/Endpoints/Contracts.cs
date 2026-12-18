@@ -1,7 +1,7 @@
 namespace COMPEL.Endpoints;
 
 /// <summary>
-///     The response to a latency probe against the control plane.
+///     The response to a latency probe against the management interface.
 /// </summary>
 public sealed record PingResponse(string Application, string Version, long ServerTimeUnixMilliseconds);
 
@@ -44,6 +44,6 @@ public sealed record StatusResponse
 );
 
 /// <summary>
-///     The outcome of a lifecycle action (synchronise, start, stop, or restart) requested against the control plane.
+///     The outcome of a lifecycle action (synchronise, start, stop, or restart) requested against the management interface.
 /// </summary>
 public sealed record ActionResponse(string Action, bool Accepted, string Detail);

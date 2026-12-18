@@ -6,11 +6,11 @@ namespace COMPEL.Services.Supervision;
 public static class ManagerArguments
 {
     /// <summary>
-    ///     Builds the argument vector for launching the match server manager: "-manager", "-noconfig", "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager", "-config", "\"directory\"", "-execute", "\"Set ...;Set ...\"", "-masterserver", "host:port", "-ascensionserver", "host:port", "-controlplane".
+    ///     Builds the argument vector for launching the match server manager: "-manager", "-noconfig", "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager", "-config", "\"directory\"", "-execute", "\"Set ...;Set ...\"", "-masterserver", "host:port", "-ascensionserver", "host:port", "-survivors", "process,process,…" (only when there are survivors), "-controlplane".
     ///     Every value in the "-execute" payload is escaped with <see cref="ConsoleEscaping.Escape"/>, so any character a value holds reaches the match server manager as written.
     ///     The "-execute" payload carries its own literal double quotes because Heroes Of Newerth re-tokenises its command line and requires them; the caller passes the vector verbatim (via <see cref="ProcessStartInfo.ArgumentList"/> on Linux, or joined into <see cref="ProcessStartInfo.Arguments"/> on Windows) so those quotes survive to the process on both platforms.
     /// </summary>
-    public static string[] Build(MatchServerManagerOptions options, PortPlan ports, string serverAddress, string masterServerHostAndPort, string artefactsDirectory)
+    public static string[] Build(MatchServerManagerOptions options, PortPlan ports, string serverAddress, string masterServerHostAndPort, string artefactsDirectory, IReadOnlyList<int> survivors)
     {
         int processorCount = Environment.ProcessorCount;
 
@@ -81,6 +81,9 @@ public static class ManagerArguments
 
             // The Match Server Manager Passes The Ascension Server Address On To Its Match Servers, Which Make A Call There For Each New Match; This Address Needs To Be Routed To The Project KONGOR Master Server To Avoid A Time Out At Match Start Time, Since The Call Would Otherwise Be Made To A Dead Host
             "-ascensionserver", masterServerHostAndPort,
+
+            // The Match Server Manager Takes Back Those Of These Processes That Are Its Match Servers, So Their Matches Play On; Without Any, The Switch Is Left Out
+            .. survivors.Count is 0 ? Array.Empty<string>() : ["-survivors", string.Join(',', survivors)],
 
             // Opens The Match Server Manager's Local Control Socket, Which Lets An Operator Reach The Console
             "-controlplane"

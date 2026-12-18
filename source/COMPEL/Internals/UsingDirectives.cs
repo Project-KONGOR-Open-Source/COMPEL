@@ -10,12 +10,15 @@ global using COMPEL.Services.Ping;
 global using COMPEL.Services.Proxy;
 global using COMPEL.Services.Supervision;
 global using COMPEL.Services.Updates;
+global using COMPEL.Services.Uptime;
 global using COMPEL.Utilities;
 
 global using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 global using Microsoft.Extensions.Diagnostics.HealthChecks;
 global using Microsoft.Extensions.FileSystemGlobbing;
+global using Microsoft.Extensions.Logging.Abstractions;
 global using Microsoft.Extensions.Options;
+global using Microsoft.Win32.SafeHandles;
 
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
@@ -23,6 +26,7 @@ global using System.Diagnostics;
 global using System.Diagnostics.CodeAnalysis;
 global using System.Globalization;
 global using System.IO.Compression;
+global using System.IO.Pipes;
 global using System.Net;
 global using System.Net.Sockets;
 global using System.Runtime.InteropServices;

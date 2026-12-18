@@ -1,5 +1,3 @@
-using TUnit.Assertions.Enums;
-
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>

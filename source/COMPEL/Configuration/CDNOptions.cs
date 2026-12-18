@@ -31,7 +31,7 @@ public sealed class CDNOptions
     public string InstallationDirectory { get; set; } = string.Empty;
 
     /// <summary>
-    ///     Whether to synchronise the distribution from the CDN on startup. When <see langword="false"/>, the initial synchronisation is skipped and the existing local distribution is used; on-demand synchronisation via the control plane is unaffected.
+    ///     Whether to synchronise the distribution from the CDN on startup. When <see langword="false"/>, the initial synchronisation is skipped and the existing local distribution is used; on-demand synchronisation via the management interface is unaffected.
     /// </summary>
     public bool Synchronisation { get; set; } = true;
 }

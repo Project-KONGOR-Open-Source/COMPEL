@@ -171,7 +171,8 @@ public static partial class VersionChecker
         else
             SpawnLinuxUpdateScript(archivePath, temporaryDirectory, targetDirectory, executablePath, relativePathsToReplace);
 
-        Environment.Exit(0);
+        // The Uptime Sentry Service Ends At Once After The Deliberate End, So The Update Script Can Replace The Executable It Runs
+        Environment.Exit(ExitCodes.DeliberateEnd);
     }
 
     /// <summary>

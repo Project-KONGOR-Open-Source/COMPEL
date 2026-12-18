@@ -22,10 +22,58 @@ public sealed class ConfigurationLoaderTests
             {
                 await Assert.That(file.UseProxy.Value).IsTrue();
                 await Assert.That(file.RuntimeArtefactsPath.Value).IsEqualTo("DEFAULT");
-                await Assert.That(file.ControlPlaneAuthenticationToken.Value).IsEqualTo("...");
-                await Assert.That(file.ControlPlanePort.Value).IsEqualTo(8080);
+                await Assert.That(file.ManagementInterfaceAuthenticationToken.Value).IsEqualTo("...");
+                await Assert.That(file.ManagementInterfacePort.Value).IsEqualTo(8080);
                 await Assert.That(file.WarmInstancesTarget.Value).IsEqualTo(1);
                 await Assert.That(file.CDN.Value).IsEqualTo("cdn.kongor.net");
+            }
+        }
+
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
+    public async Task The_Management_Interface_Settings_Are_Read_Under_Their_New_Names()
+    {
+        string path = TemporaryPath();
+
+        try
+        {
+            File.WriteAllText(path, """{ "ManagementInterfacePort": { "Value": 9090 }, "ManagementInterfaceAuthenticationToken": { "Value": "token" } }""");
+
+            ConfigurationFile file = ConfigurationLoader.Load(path);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(file.ManagementInterfacePort.Value).IsEqualTo(9090);
+                await Assert.That(file.ManagementInterfaceAuthenticationToken.Value).IsEqualTo("token");
+            }
+        }
+
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
+    public async Task The_Old_Setting_Names_Are_Ignored()
+    {
+        string path = TemporaryPath();
+
+        try
+        {
+            File.WriteAllText(path, """{ "ControlPlanePort": { "Value": 9090 }, "ControlPlaneAuthenticationToken": { "Value": "token" } }""");
+
+            ConfigurationFile file = ConfigurationLoader.Load(path);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(file.ManagementInterfacePort.Value).IsEqualTo(8080);
+                await Assert.That(file.ManagementInterfaceAuthenticationToken.Value).IsEqualTo("...");
             }
         }
 

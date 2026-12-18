@@ -3,18 +3,27 @@ namespace COMPEL.Services.Supervision;
 /// <summary>
 ///     Launches and supervises the Heroes Of Newerth match server manager process.
 ///     It waits for the distribution to be synchronised, resolves the server address, then keeps the match server manager running, restarting it (with backoff) if it exits unexpectedly or fails to start in the first place.
-///     The control plane drives <see cref="RequestStart"/>, <see cref="RequestStop"/>, and <see cref="RequestRestart"/>; on shutdown the match server manager and its spawned servers are stopped.
+///     The management interface drives <see cref="RequestStart"/>, <see cref="RequestStop"/>, and <see cref="RequestRestart"/>; once the host has stopped, <see cref="EndEverything"/> stops the match server manager and its spawned servers.
 /// </summary>
 public sealed class MatchServerManagerSupervisor : BackgroundService
 {
     private static readonly TimeSpan RestartBackoff = TimeSpan.FromSeconds(5);
+
+    // A Kill Works Asynchronously, So The Match Server Manager Is Given This Long To Go Before The Next Launch Lists The Installation's Processes
+    private static readonly TimeSpan KillExitLimit = TimeSpan.FromSeconds(2);
+
+    // The Match Server Manager A Crashed COMPEL Left Running Is Given This Long To Go Before The First Launch Lists The Installation's Processes
+    private static readonly TimeSpan PreviousManagerExitLimit = TimeSpan.FromSeconds(10);
 
     private readonly MatchServerManagerOptions options;
     private readonly DistributionSynchronisationService distribution;
     private readonly UDPProxyService proxy;
     private readonly AddressResolver addressResolver;
     private readonly ArtefactsLocator artefacts;
+    private readonly IInstallationProcesses installationProcesses;
+    private readonly IHostApplicationLifetime applicationLifetime;
     private readonly ILogger<MatchServerManagerSupervisor> logger;
+    private readonly SentryChannel? sentryChannel;
 
     private readonly SemaphoreSlim reconcileSignal = new (0, int.MaxValue);
     private readonly SemaphoreSlim lifecycleGate = new (1, 1);
@@ -22,36 +31,52 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private volatile bool desiredRunning = true;
     private volatile bool managerRunning;
     private Process? managerProcess;
+    private int? replacedManagerID;
+    private PreviousManager? previousManager;
     private long lastAttemptTicks;
 
-    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, PortPlan ports, ILogger<MatchServerManagerSupervisor> logger)
+    // Zero, Or The Time In Ticks At Which The Match Server Manager Whose Files Were Kept Last Ended, Whose Error Stream File The Next Launch Copies Again
+    private long crashedManagerEndTicks;
+
+    // A Previous Match Server Manager Is Registered Only When One Was Named, So It Defaults To None; COMPEL Always Registers The Uptime Sentry Service's Channel
+    public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, IHostApplicationLifetime applicationLifetime, ILogger<MatchServerManagerSupervisor> logger, PreviousManager? previousManager = null, SentryChannel? sentryChannel = null)
     {
         this.options = options.Value;
         this.distribution = distribution;
         this.proxy = proxy;
         this.addressResolver = addressResolver;
         this.artefacts = artefacts;
+        this.installationProcesses = installationProcesses;
+        this.applicationLifetime = applicationLifetime;
         this.logger = logger;
+        this.previousManager = previousManager;
+        this.sentryChannel = sentryChannel;
 
         Ports = ports;
     }
 
     public PortPlan Ports { get; }
 
-    public string? ServerAddress { get; private set; }
+    public string? ServerAddress { get; internal set; }
 
-    // Backed By A Volatile Flag Maintained By The Launch, Exit, And Stop Paths Rather Than Reading "Process.HasExited" Live: The Control Plane And Health Checks Read This From Other Threads, And Touching A "Process" Instance That The Launch Or Stop Path Is Concurrently Disposing Would Throw
+    // Backed By A Volatile Flag Maintained By The Launch, Exit, And Stop Paths Rather Than Reading "Process.HasExited" Live: The Management Interface And Health Checks Read This From Other Threads, And Touching A "Process" Instance That The Launch Or Stop Path Is Concurrently Disposing Would Throw
     public bool IsRunning => managerRunning;
 
     /// <summary>
-    ///     Whether the match server manager is intended to be running. Distinct from <see cref="IsRunning"/>: a crashed match server manager reports <see cref="IsRunning"/> as <see langword="false"/> while this stays <see langword="true"/> because the reconcile loop will relaunch it. The control plane requires this to be <see langword="false"/> before a synchronisation is accepted.
+    ///     Whether the match server manager is intended to be running. Distinct from <see cref="IsRunning"/>: a crashed match server manager reports <see cref="IsRunning"/> as <see langword="false"/> while this stays <see langword="true"/> because the reconcile loop will relaunch it. The management interface requires this to be <see langword="false"/> before a synchronisation is accepted.
     /// </summary>
     public bool DesiredRunning => desiredRunning;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        KillOrphanedProcesses();
+        // The Host Stops The Web Server Before This Service, And The Web Server Waits For A Restart Still Being Answered, So The Supervision Follows The Application's Stop Instead, And Nothing Is Launched Once COMPEL Is Stopping
+        using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, applicationLifetime.ApplicationStopping);
 
+        await Supervise(stopping.Token).ConfigureAwait(false);
+    }
+
+    private async Task Supervise(CancellationToken stoppingToken)
+    {
         logger.LogInformation("Waiting For The Match Server Distribution To Be Ready");
 
         try { await distribution.WaitUntilReady(stoppingToken).ConfigureAwait(false); }
@@ -125,7 +150,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
             }
         }
 
-        // Event-Driven Reconcile Loop: Each Pass Brings The Process State Into Line With The Desired State, Then Waits For The Next Change (A Process Exit Or A Control-Plane Request)
+        // Event-Driven Reconcile Loop: Each Pass Brings The Process State Into Line With The Desired State, Then Waits For The Next Change (A Process Exit Or A Management Interface Request)
         // Whenever The Match Server Manager Should Be Running But Isn't, The Wait Is Bounded By "RestartBackoff" So A Launch Failure (For Example A Missing Executable) Retries Automatically Instead Of Stalling Forever With No Signal To Wake It
         while (stoppingToken.IsCancellationRequested is false)
         {
@@ -136,16 +161,19 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
             try { await reconcileSignal.WaitAsync(wakeTimeout, stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
-
-        StopProcess();
     }
 
     private async Task Reconcile(CancellationToken stoppingToken)
     {
-        await lifecycleGate.WaitAsync(stoppingToken).ConfigureAwait(false);
+        try { await lifecycleGate.WaitAsync(stoppingToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
 
         try
         {
+            // Once COMPEL Is Stopping Nothing More Is Launched, Even After A Restart That Held The Gate Until Now; The End After The Host's Stop Ends Whatever Runs
+            if (stoppingToken.IsCancellationRequested)
+                return;
+
             if (desiredRunning && IsRunning is false)
             {
                 // Never Launch While A Synchronisation Is Rewriting The Installation Directory: The Servers Would Hold Files The Synchronisation Is Replacing
@@ -169,12 +197,13 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
                 // Recorded Before The Attempt, Not Only On Success, So A Launch That Throws Still Enforces The Backoff On The Next Attempt Rather Than Retrying In A Tight Loop
                 lastAttemptTicks = Environment.TickCount64;
 
-                LaunchProcess();
+                LaunchProcess(stoppingToken);
             }
 
-            else if (desiredRunning is false && IsRunning)
+            // Not Only While The Match Server Manager Runs: Match Servers Left By One That Crashed Still End At A Stop
+            else if (desiredRunning is false)
             {
-                StopProcess();
+                await StopProcess().ConfigureAwait(false);
             }
         }
 
@@ -189,7 +218,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         }
     }
 
-    private void LaunchProcess()
+    internal void LaunchProcess(CancellationToken stoppingToken)
     {
         string executable = distribution.ManagerExecutablePath;
 
@@ -218,10 +247,22 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         try { CustomConfiguration.Write(distribution.InstallationDirectory); }
         catch (Exception exception) { logger.LogWarning(exception, "Could Not Write The Custom Configuration File Into {Directory}", distribution.InstallationDirectory); }
 
-        // Sweep Before Every Launch, Not Only At Startup: A Previous Match Server Manager's Spawned Servers Can Be Reparented (For Example To The Init Process) And So Escape "Process.Kill(entireProcessTree)", Leaving Them Holding The Ports This Launch Is About To Bind
-        KillOrphanedProcesses();
+        EndPreviousManager();
 
-        string[] arguments = ManagerArguments.Build(options, Ports, address, addressResolver.MasterServerHostAndPort, artefacts.ArtefactsDirectory);
+        // Ending The Previous Match Server Manager Can Take Seconds, In Which COMPEL May Have Begun Stopping Or Been Asked To Stop The Match Server Manager; Nothing Is Launched Then
+        if (stoppingToken.IsCancellationRequested || desiredRunning is false)
+            return;
+
+        // Every Process Of The Installation Still Running Is Passed On, And The New Match Server Manager Takes Back Those That Are Its Match Servers
+        // A Launch Follows The Previous Match Server Manager's Exit, Or A Stop Or Restart That Ended It; One That Was Still Running After Its Kill Is Left Out, This Once
+        IReadOnlyList<int> survivors = Survivors(installationProcesses.List(), replacedManagerID);
+
+        replacedManagerID = null;
+
+        if (survivors.Count > 0)
+            logger.LogInformation("Passing This Installation's Surviving Processes ({Survivors}) To The Match Server Manager", string.Join(", ", survivors));
+
+        string[] arguments = ManagerArguments.Build(options, Ports, address, addressResolver.MasterServerHostAndPort, artefacts.ArtefactsDirectory, survivors);
 
         ProcessStartInfo startInfo = new (executable)
         {
@@ -241,13 +282,23 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
         process.Exited += OnProcessExited;
 
+        // As Late As Possible, So That The Copy Misses Only What Surviving Match Servers Write During The New Match Server Manager's Own Start-Up
+        long crashedManagerEndedAtTicks = KeepCrashedManagerErrorStreamAgain();
+
         if (process.Start() is false)
             throw new InvalidOperationException("The Match Server Manager Process Failed To Start");
+
+        // Only A Match Server Manager That Started Empties The File, So A Launch That Failed Leaves The Next One To Copy It Again; One That Has Already Exited And Had Its Own Files Kept Is Left Alone
+        Interlocked.CompareExchange(ref crashedManagerEndTicks, 0, crashedManagerEndedAtTicks);
 
         managerProcess = process;
         managerRunning = true;
 
         logger.LogInformation("Launched The Match Server Manager (Process {ProcessID})", process.Id);
+
+        // The Uptime Sentry Service Hands The Match Server Manager Launched Last On To The COMPEL It Starts Again After A Crash
+        if (sentryChannel is not null && ProcessStartTime.Of(process.Id) is long startTime)
+            sentryChannel.ReportManager(new PreviousManager(process.Id, startTime));
 
         // If The Process Exited Between "Start" And Now, The "Exited" Event May Have Already Run And Cleared The Running Flag Before This Method Set It
         // Re-Check So An Instantly-Exiting Match Server Manager Does Not Leave The State Stuck Reporting Running With No Live Process, And Wake The Reconcile Loop To Apply The Backoff And Relaunch
@@ -276,59 +327,165 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     }
 
     /// <summary>
-    ///     Kills any match server manager process left over from a previous, uncleanly-terminated run (a crash, a forced kill, a host reboot), identified by matching its executable path against this installation's match server manager executable, so it cannot keep holding the ports the new match server manager is about to bind.
+    ///     The installation's running processes to pass on to a new match server manager: every one but the match server manager being replaced, when it was still running after its kill.
     /// </summary>
-    private void KillOrphanedProcesses()
+    internal static IReadOnlyList<int> Survivors(IReadOnlyList<int> installationProcesses, int? replacedManagerID)
+        => [.. installationProcesses.Where(processID => processID != replacedManagerID)];
+
+    /// <summary>
+    ///     At the first launch, ends the match server manager a crashed COMPEL left running, when it still runs with the start time it was handed on with.
+    ///     It is killed alone, since its match servers are passed on to the new match server manager, and one that may still run after the wait is left out of them.
+    ///     Whatever its end, the console log and the error stream file it left are then kept, since the new match server manager would overwrite or empty them.
+    /// </summary>
+    internal void EndPreviousManager()
     {
-        // On Linux ".NET" Resolves The Untruncated Process Name From The Command Line Rather Than From The Kernel's Truncated "comm" Field, So The Full Executable Name Is The Correct Lookup Key On Both Platforms; The Executable-Path Comparison Below Confirms The Process Identity
-        string executableName = Path.GetFileNameWithoutExtension(HeroesOfNewerthExecutable.FileName);
+        PreviousManager? previous = previousManager;
 
-        string executablePath = distribution.ManagerExecutablePath;
+        if (previous is null)
+            return;
 
-        foreach (Process process in Process.GetProcessesByName(executableName))
+        // Every Later Launch Follows A Match Server Manager This COMPEL Launched
+        previousManager = null;
+
+        EndManager(previous);
+
+        // The New Match Server Manager Would Overwrite The Console Log And Empty The Error Stream File, And The One Still Running After Its Kill May Hold The Log Open, Which Only Fails Its Keep
+        KeepCrashedManagerFiles(DateTime.UtcNow);
+    }
+
+    /// <summary>
+    ///     Keeps the console log and the error stream file of a match server manager that crashed, or that a crashed COMPEL left running, and has the next launch copy the error stream file again, as surviving match servers keep writing to it until the new match server manager empties it.
+    /// </summary>
+    private void KeepCrashedManagerFiles(DateTime endedAtUTC)
+    {
+        CrashedManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, logger);
+
+        Interlocked.Exchange(ref crashedManagerEndTicks, endedAtUTC.Ticks);
+    }
+
+    /// <summary>
+    ///     Copies the error stream file of the match server manager whose files were kept last again, replacing its copy, so that the copy holds what surviving match servers wrote to it until the new match server manager empties it at its start.
+    ///     Returns the time in ticks at which that match server manager ended, or zero when no copy is due, for the launch to clear once the new match server manager has started.
+    /// </summary>
+    private long KeepCrashedManagerErrorStreamAgain()
+    {
+        long endedAtTicks = Interlocked.Read(ref crashedManagerEndTicks);
+
+        if (endedAtTicks is not 0)
+            CrashedManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, new DateTime(endedAtTicks, DateTimeKind.Utc), logger);
+
+        return endedAtTicks;
+    }
+
+    private void EndManager(PreviousManager previous)
+    {
+        bool gone = false;
+        bool exited = false;
+
+        try
+        {
+            bool ended = previous.EndIfStillRunning(ProcessStartTime.Of, processID =>
+            {
+                try
+                {
+                    using Process process = Process.GetProcessById(processID);
+
+                    // On Windows The Process's Handle Is Opened Here And Kept, So The Start Time, The Kill, And The Wait Use The Same Handle, And The Number Cannot Be Reused While It Is Open
+                    if (OperatingSystem.IsWindows())
+                        _ = process.SafeHandle;
+
+                    // The Start Time Is Read Again Just Before The Kill, So A Process That Took Over The Number Meanwhile Is Not Killed
+                    long? startTime = OperatingSystem.IsWindows() ? process.StartTime.ToUniversalTime().Ticks : ProcessStartTime.Of(processID);
+
+                    if (startTime != previous.StartTime)
+                    {
+                        gone = true;
+
+                        return;
+                    }
+
+                    process.Kill(entireProcessTree: false);
+
+                    exited = process.WaitForExit(PreviousManagerExitLimit);
+                }
+
+                // The Process Is Looked Up Or Killed After It Has Gone
+                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+                {
+                    gone = true;
+                }
+            });
+
+            // A Match Server Manager That Has Gone By Itself Leaves Nothing To End
+            if (ended is false || gone)
+                return;
+
+            if (exited)
+            {
+                logger.LogInformation("Ended The Match Server Manager (Process {ProcessID}) That The Previous COMPEL Left Running", previous.ProcessID);
+
+                return;
+            }
+
+            logger.LogWarning("The Match Server Manager (Process {ProcessID}) Is Still Running After It Was Killed", previous.ProcessID);
+        }
+
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Failed To End The Match Server Manager (Process {ProcessID}) That The Previous COMPEL Left Running", previous.ProcessID);
+        }
+
+        // Like A Match Server Manager Being Replaced, One That May Still Run Is Not Passed On
+        replacedManagerID = previous.ProcessID;
+    }
+
+    /// <summary>
+    ///     Ends everything: asks the match server manager to quit and, once it has answered, waits for it to exit, for as long as it takes; kills its process tree if it does not answer; and always sweeps every process of the installation that is left.
+    ///     A deliberate end is not logged as an unexpected exit; with no match server manager running, only the sweep is left to do.
+    /// </summary>
+    private async Task StopProcess()
+    {
+        Process? process = Interlocked.Exchange(ref managerProcess, null);
+
+        if (process is not null)
+            process.Exited -= OnProcessExited;
+
+        bool swept = false;
+
+        try
         {
             try
             {
-                string? modulePath = process.MainModule?.FileName;
+                if (process is not null && process.HasExited is false)
+                {
+                    logger.LogInformation("Stopping The Match Server Manager (Process {ProcessID})", process.Id);
 
-                if (string.Equals(modulePath, executablePath, StringComparison.OrdinalIgnoreCase) is false)
-                    continue;
+                    await ManagerEnding.EndEverything(() => RequestQuit(process.Id), async () =>
+                    {
+                        await process.WaitForExitAsync().ConfigureAwait(false);
 
-                logger.LogWarning("Killing An Orphaned Match Server Process (Process {ProcessID}) Left Over From A Previous Run", process.Id);
+                        return process.ExitCode;
+                    }, () =>
+                    {
+                        if (process.HasExited)
+                            return;
 
-                process.Kill(entireProcessTree: true);
-            }
+                        process.Kill(entireProcessTree: true);
+                        process.WaitForExit(KillExitLimit);
+                    }, () =>
+                    {
+                        swept = true;
 
-            catch (Exception exception)
-            {
-                logger.LogDebug(exception, "Failed To Inspect Or Kill A Potential Orphan Process (Process {ProcessID})", process.Id);
+                        installationProcesses.KillAll();
+                    }, logger).ConfigureAwait(false);
+                }
             }
 
             finally
             {
-                process.Dispose();
-            }
-        }
-    }
-
-    private void StopProcess()
-    {
-        managerRunning = false;
-
-        Process? process = Interlocked.Exchange(ref managerProcess, null);
-
-        if (process is null)
-            return;
-
-        process.Exited -= OnProcessExited;
-
-        try
-        {
-            if (process.HasExited is false)
-            {
-                logger.LogInformation("Stopping The Match Server Manager (Process {ProcessID})", process.Id);
-
-                process.Kill(entireProcessTree: true);
+                // The Sweep Holds On Every Path: Without A Match Server Manager Running, And When Something Threw Before The End Reached It
+                if (swept is false)
+                    installationProcesses.KillAll();
             }
         }
 
@@ -339,16 +496,45 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
         finally
         {
-            process.Dispose();
+            // Cleared Only Once Everything Has Ended, So A Synchronisation Is Still Refused While The Match Server Manager Quits
+            managerRunning = false;
+
+            if (process is not null)
+            {
+                // A Match Server Manager Still Running After Its Kills Is Not Passed On To The Next One As A Survivor
+                if (IsStillRunning(process))
+                {
+                    logger.LogWarning("The Match Server Manager (Process {ProcessID}) Is Still Running After It Was Killed", process.Id);
+
+                    replacedManagerID = process.Id;
+                }
+
+                process.Dispose();
+            }
         }
     }
 
-    private void OnProcessExited(object? sender, EventArgs eventArguments)
+    // A Process Whose State Cannot Be Read Counts As Running, So It Is Never Passed On
+    private static bool IsStillRunning(Process process)
+    {
+        try { return process.HasExited is false; }
+        catch (Exception) { return true; }
+    }
+
+    // The Folder Is Worked Out At Each End, So A Folder The Engine Would Refuse Fails Only The Request, Which Then Falls Back To The Kill
+    // The Host's Stopping Token Is Already Cancelled At A Stop, So The Request Takes None, And Only Its Own Time Limit Bounds It
+    private Task<bool> RequestQuit(int processID)
+        => new ControlPlaneClient(InstallationCode.ControlPlaneFolder(distribution.InstallationDirectory)).RequestQuit(processID, ManagerEnding.QuitLimit, CancellationToken.None);
+
+    internal void OnProcessExited(object? sender, EventArgs eventArguments)
     {
         managerRunning = false;
 
         if (desiredRunning)
+        {
             LogExit(sender);
+            KeepCrashedManagerFiles(DateTime.UtcNow);
+        }
 
         reconcileSignal.Release();
     }
@@ -389,7 +575,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     }
 
     /// <summary>
-    ///     Requests that the match server manager be restarted. Killing the running process triggers the reconcile loop to relaunch it.
+    ///     Requests that the match server manager be restarted. Ending everything lets the reconcile loop relaunch it, with nothing left to pass on.
     ///     Acquires the same lifecycle gate as <see cref="Reconcile"/> so this cannot race a concurrent launch or stop for the same process.
     /// </summary>
     public async Task RequestRestart(CancellationToken cancellationToken)
@@ -400,15 +586,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
         try
         {
-            Process? process = managerProcess;
-
-            if (process is { HasExited: false })
-                process.Kill(entireProcessTree: true);
-        }
-
-        catch (Exception exception)
-        {
-            logger.LogWarning(exception, "Failed To Signal A Restart To The Match Server Manager");
+            await StopProcess().ConfigureAwait(false);
         }
 
         finally
@@ -417,6 +595,49 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         }
 
         reconcileSignal.Release();
+    }
+
+    /// <summary>
+    ///     Begins a synchronisation in the background unless <paramref name="refuses"/> returns <see langword="true"/>, and returns whether it began.
+    ///     Both the decision and the raising of the synchronising flag hold the same lifecycle gate as <see cref="Reconcile"/>, so no launch can come between them.
+    /// </summary>
+    public async Task<bool> BeginSynchronisation(Func<bool> refuses, CancellationToken cancellationToken)
+    {
+        await lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            if (refuses())
+                return false;
+
+            distribution.BeginSynchronising(applicationLifetime.ApplicationStopping);
+
+            return true;
+        }
+
+        finally
+        {
+            lifecycleGate.Release();
+        }
+    }
+
+    /// <summary>
+    ///     Ends the match server manager and every process of its installation once the host has stopped.
+    ///     It first waits for a launch, a stop, or a restart in progress, and nothing is launched after it, since the host is stopping by then.
+    /// </summary>
+    public async Task EndEverything()
+    {
+        await lifecycleGate.WaitAsync().ConfigureAwait(false);
+
+        try
+        {
+            await StopProcess().ConfigureAwait(false);
+        }
+
+        finally
+        {
+            lifecycleGate.Release();
+        }
     }
 
     private void LogPortAllocation()

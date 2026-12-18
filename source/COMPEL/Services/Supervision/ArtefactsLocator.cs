@@ -27,4 +27,9 @@ public sealed class ArtefactsLocator
     ///     The match servers' replays, which the maintenance loop cleans up. The root also holds the game client's and the editors' directories on a machine that plays as well as hosts, so only these are swept.
     /// </summary>
     public string ReplaysDirectory => Path.Combine(ArtefactsDirectory, "server", "replays");
+
+    /// <summary>
+    ///     The match server manager's own directory, in which it writes its console log.
+    /// </summary>
+    public string ManagerDirectory => Path.Combine(ArtefactsDirectory, "server-manager");
 }

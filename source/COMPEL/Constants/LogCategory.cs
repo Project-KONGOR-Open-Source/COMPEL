@@ -14,13 +14,14 @@ public static class LogCategory
     public const string Maintenance = "MAINTENANCE";
     public const string Ping        = "PING_______";
     public const string Proxy       = "PROXY______";
+    public const string Sentry      = "SENTRY_____";
     public const string Synchronise = "SYNCHRONISE";
     public const string Update      = "UPDATE_____";
     public const string Version     = "VERSION____";
 
     /// <summary>
     ///     Maps a logger name, which for the hosted services is the full name of the type that logs, to the category shown in the log.
-    ///     The hosting lifetime folds into the initialisation category, the web host into the control-plane category, and anything unrecognised is attributed to the host.
+    ///     The hosting lifetime folds into the initialisation category, the web host into the control category, and anything unrecognised is attributed to the host.
     /// </summary>
     public static string Resolve(string loggerName)
     {
@@ -37,6 +38,7 @@ public static class LogCategory
             nameof(DistributionSynchronisationService) => Synchronise,
             nameof(MatchServerManagerSupervisor)       => Executable,
             nameof(AddressResolver)                    => Executable,
+            nameof(InstallationProcesses)              => Executable,
             nameof(UDPProxyService)                    => Proxy,
             nameof(UDPPingResponder)                   => Ping,
             nameof(MaintenanceService)                 => Maintenance,

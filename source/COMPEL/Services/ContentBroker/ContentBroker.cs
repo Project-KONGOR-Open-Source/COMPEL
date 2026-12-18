@@ -379,6 +379,21 @@ public static class ContentBroker
         File.Move(partialPath, download.LocalPath);
     }
 
+    /// <summary>
+    ///     Whether the local copy of one file matches the manifest's entry for it, compared as the synchronisation compares every file, without writing anything.
+    ///     A file the manifest does not list does not match.
+    /// </summary>
+    internal static async Task<bool> LocalFileMatchesManifest(Manifest manifest, string targetDirectory, string relativePath, CancellationToken cancellationToken)
+    {
+        foreach ((string rawRelativePath, ManifestEntry entry) in manifest.Files)
+        {
+            if (PathComparer.Equals(NormaliseRelativePath(rawRelativePath), relativePath))
+                return await LocalFileMatchesManifestEntry(Path.Combine(targetDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar)), entry, cancellationToken).ConfigureAwait(false);
+        }
+
+        return false;
+    }
+
     private static async Task<bool> LocalFileMatchesManifestEntry(string localPath, ManifestEntry entry, CancellationToken cancellationToken)
     {
         FileInfo information = new (localPath);

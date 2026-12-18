@@ -2,7 +2,7 @@ namespace COMPEL.Services.ContentBroker;
 
 /// <summary>
 ///     Keeps the local match server distribution synchronised with the CDN.
-///     On startup it performs an initial synchronisation (retried with backoff, or skipped if a local copy already exists, or skipped entirely when <see cref="CDNOptions.Synchronisation"/> is disabled) and exposes <see cref="SynchroniseNow"/> for the control plane to trigger a re-synchronisation on demand.
+///     On startup it performs an initial synchronisation (retried with backoff, or skipped if a local copy already exists, or skipped entirely when <see cref="CDNOptions.Synchronisation"/> is disabled) and exposes <see cref="SynchroniseNow"/> for the management interface to trigger a re-synchronisation on demand.
 ///     The supervisor awaits <see cref="WaitUntilReady"/> before launching the match server manager.
 /// </summary>
 public sealed class DistributionSynchronisationService : BackgroundService
@@ -17,6 +17,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
     private static readonly TimeSpan VersionRecoveryDelay = TimeSpan.FromMinutes(1);
 
     private readonly CDNOptions options;
+    private readonly IInstallationProcesses installationProcesses;
     private readonly ILogger<DistributionSynchronisationService> logger;
     private readonly SemaphoreSlim gate = new (1, 1);
     private readonly TaskCompletionSource ready = new (TaskCreationOptions.RunContinuationsAsynchronously);
@@ -32,13 +33,17 @@ public sealed class DistributionSynchronisationService : BackgroundService
     /// <summary>
     ///     Whether a synchronisation is currently rewriting the installation directory. The supervisor consults this so it never launches the match server manager against a half-rewritten distribution.
     /// </summary>
-    public bool IsSynchronising => synchronising;
+    public bool IsSynchronising => synchronising || Volatile.Read(ref synchronisationsBegun) > 0;
 
     private volatile bool synchronising;
 
-    public DistributionSynchronisationService(IOptions<CDNOptions> options, ILogger<DistributionSynchronisationService> logger)
+    // Synchronisations Begun In The Background That Have Not Yet Ended, Counted From Before They Run, So None Can Be Overlooked Before It Reaches The Gate
+    private int synchronisationsBegun;
+
+    public DistributionSynchronisationService(IOptions<CDNOptions> options, IInstallationProcesses installationProcesses, ILogger<DistributionSynchronisationService> logger)
     {
         this.options = options.Value;
+        this.installationProcesses = installationProcesses;
         this.logger = logger;
 
         Variant = ResolveServerVariant(this.options);
@@ -70,7 +75,7 @@ public sealed class DistributionSynchronisationService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // The Initial Synchronisation Can Be Disabled For Development And Testing; The Existing Local Distribution Is Used, And On-Demand Synchronisation Via The Control Plane Still Works
+        // The Initial Synchronisation Can Be Disabled For Development And Testing; The Existing Local Distribution Is Used, And On-Demand Synchronisation Via The Management Interface Still Works
         if (options.Synchronisation is false)
         {
             logger.LogInformation("SKIP: Synchronisation Skipped (Manual Override)");
@@ -92,19 +97,24 @@ public sealed class DistributionSynchronisationService : BackgroundService
         // Mirroring The Launcher's Location Guard, A Development Environment Is Never Synchronised; The Mirror's Deletion Pass Would Otherwise Remove Development Artefacts That Are Not Part Of The Distribution
         if (LocationGuard.AssessLocationSafety(InstallationDirectory).Verdict is not LocationSafetyVerdict.Safe)
         {
-            logger.LogInformation("SKIP: Synchronisation Skipped (Development Environment)");
+            await SkipStartUpSynchronisation("Development Environment", ResolveDistributionVersionWithoutSynchronising, stoppingToken).ConfigureAwait(false);
 
-            SynchronisationState = "Skipped (Development Environment)";
+            return;
+        }
 
-            ready.TrySetResult();
+        await SynchroniseAtStartUp(stoppingToken).ConfigureAwait(false);
+    }
 
-            // Synchronisation Is Still Enabled Here; Only The Mirroring Is Skipped, So The Version Is Worth Resolving
-            // It Is Resolved After The Ready Gate Rather Than Before It, So An Unreachable CDN Delays Nothing; The Ping Responder Rebuilds Its Template As Soon As The Version Arrives
-            try { await ResolveDistributionVersionWithoutSynchronising(stoppingToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) { return; }
-
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
+    /// <summary>
+    ///     The start-up synchronisation of a host that synchronises, retried until every file has been transferred or an existing local distribution is accepted.
+    ///     It is skipped while any process of the installation runs, so the match server manager and every match server always run one build.
+    /// </summary>
+    internal async Task SynchroniseAtStartUp(CancellationToken stoppingToken)
+    {
+        // A COMPEL Started Again After It Ended Unexpectedly Finds Its Match Servers Still Running, And Passes Them On To Its Match Server Manager
+        if (installationProcesses.List().Count > 0)
+        {
+            await SkipStartUpSynchronisation("Match Servers Running", ResolveVersionOfTheRunningBuild, stoppingToken).ConfigureAwait(false);
 
             return;
         }
@@ -138,11 +148,13 @@ public sealed class DistributionSynchronisationService : BackgroundService
                 {
                     logger.LogWarning("Proceeding With The Existing Local Distribution At {InstallationDirectory}", InstallationDirectory);
 
+                    // A Synchronisation That Failed After Fetching The Manifest Has Already Taken The CDN's Version, Which The Accepted Local Distribution Need Not Be, So That Version Is Recovered Like An Unknown One
+                    DistributionVersion = UnknownDistributionVersion;
+
                     ready.TrySetResult();
 
                     // The Manifest Fetch Is What Failed When The Version Is Still Unknown, So It Is Retried In The Background Rather Than Left Unknown For The Life Of The Process
-                    if (DistributionVersion == UnknownDistributionVersion)
-                        await RecoverDistributionVersion(stoppingToken).ConfigureAwait(false);
+                    await RecoverDistributionVersion(stoppingToken).ConfigureAwait(false);
 
                     break;
                 }
@@ -154,18 +166,118 @@ public sealed class DistributionSynchronisationService : BackgroundService
             catch (OperationCanceledException) { return; }
         }
 
-        // Remain Alive So The Control Plane Can Resolve This Singleton For On-Demand Synchronisations And Status Reporting
+        // Remain Alive So The Management Interface Can Resolve This Singleton For On-Demand Synchronisations And Status Reporting
         try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
     }
 
+    private async Task SkipStartUpSynchronisation(string reason, Func<CancellationToken, Task> resolveVersion, CancellationToken stoppingToken)
+    {
+        logger.LogInformation("SKIP: Synchronisation Skipped ({Reason})", reason);
+
+        SynchronisationState = $"Skipped ({reason})";
+
+        ready.TrySetResult();
+
+        // Synchronisation Is Still Enabled Here; Only The Mirroring Is Skipped, So The Version Is Worth Resolving
+        // It Is Resolved After The Ready Gate Rather Than Before It, So An Unreachable CDN Delays Nothing; The Ping Responder Rebuilds Its Template As Soon As The Version Arrives
+        try { await resolveVersion(stoppingToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+
+        try { await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+    }
+
+    private Task ResolveVersionOfTheRunningBuild(CancellationToken stoppingToken)
+        => ResolveVersionOfTheRunningBuild(cancellationToken => ContentBroker.FetchManifest(Variant, options.Host, cancellationToken), Task.Delay, stoppingToken);
+
+    /// <summary>
+    ///     Resolves the version while the installation's processes run, without synchronising: the CDN's version is taken only when the local match server manager is the CDN's build, so pongs never advertise a build that does not run.
+    ///     The manifest fetch is retried until the CDN answers, as when an existing local distribution is accepted after a failed synchronisation.
+    /// </summary>
+    internal async Task ResolveVersionOfTheRunningBuild(Func<CancellationToken, Task<Manifest>> fetchManifest, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken stoppingToken)
+    {
+        logger.LogInformation(@"INIT: Fetching Manifest For Variant ""{Variant}"" From CDN ""{CDN}""", Variant, options.Host);
+
+        for (int attempt = 1; stoppingToken.IsCancellationRequested is false; attempt++)
+        {
+            if (attempt > 1)
+            {
+                try { await delay(VersionRecoveryDelay, stoppingToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+            }
+
+            try
+            {
+                Manifest manifest = await fetchManifest(stoppingToken).ConfigureAwait(false);
+
+                logger.LogInformation("INIT: Manifest Lists {Count} File(s) For Executable Version {VersionExecutable} With Resources Version {VersionResources}", manifest.Files.Count, manifest.VersionExecutable, manifest.VersionResources);
+
+                await TakeVersionOfTheLocalBuild(manifest, stoppingToken).ConfigureAwait(false);
+
+                return;
+            }
+
+            catch (Exception) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // The First Failure Is Logged As A Failed Resolution Is; Each Retry After It Is Logged At Debug Level So A Long Outage Does Not Flood The Log
+            catch (Exception exception) when (attempt is 1)
+            {
+                logger.LogWarning("FAIL: {ExceptionType} :: {Message} :: Pongs Will Advertise No Version And Clients Will Not List This Server", exception.GetType().Name, exception.Message);
+            }
+
+            catch (Exception exception)
+            {
+                logger.LogDebug("FAIL: {ExceptionType} :: {Message}", exception.GetType().Name, exception.Message);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Takes the manifest's executable version only when the local match server manager is that build, compared without writing anything, and returns whether it was taken.
+    ///     The match servers run the same executable as their match server manager.
+    /// </summary>
+    private async Task<bool> TakeVersionOfTheLocalBuild(Manifest manifest, CancellationToken cancellationToken)
+    {
+        if (await ContentBroker.LocalFileMatchesManifest(manifest, InstallationDirectory, HeroesOfNewerthExecutable.FileName, cancellationToken).ConfigureAwait(false))
+        {
+            DistributionVersion = manifest.VersionExecutable;
+
+            return true;
+        }
+
+        logger.LogWarning("FAIL: The Local Match Server Manager Differs From The CDN's Executable Version {VersionExecutable}; The Version Stays Unknown And Pongs Will Advertise {Version} Until The Next Synchronisation", manifest.VersionExecutable, UnknownDistributionVersion);
+
+        return false;
+    }
+
+    /// <summary>
+    ///     Synchronises in the background, for the management interface. The synchronisation counts as in progress from this call until it ends, whether it succeeds or fails.
+    /// </summary>
+    public void BeginSynchronising(CancellationToken cancellationToken) => BeginSynchronising(SynchroniseNow, cancellationToken);
+
+    internal void BeginSynchronising(Func<CancellationToken, Task> synchronise, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref synchronisationsBegun);
+
+        _ = Task.Run(async () =>
+        {
+            try { await synchronise(cancellationToken).ConfigureAwait(false); }
+            catch { /* The Outcome Is Recorded On The Service's State And The Failure Is Logged Within */ }
+            finally { Interlocked.Decrement(ref synchronisationsBegun); }
+        });
+    }
+
     /// <summary>
     ///     Fetches the manifest and synchronises the installation directory, logging each step. Safe to call concurrently; calls are serialised.
-    ///     Every failure is logged here before it propagates, so the start-up loop and the control plane only decide what to do next.
+    ///     Every failure is logged here before it propagates, so the start-up loop and the management interface only decide what to do next.
     /// </summary>
     public async Task<SynchronisationSummary> SynchroniseNow(CancellationToken cancellationToken)
     {
-        // Mirroring The Startup Path, A Location That Is Not Safe To Mirror Into (A Development Environment) Is Never Synchronised, Including On Demand Via The Control Plane
+        // Mirroring The Startup Path, A Location That Is Not Safe To Mirror Into (A Development Environment) Is Never Synchronised, Including On Demand Via The Management Interface
         if (LocationGuard.AssessLocationSafety(InstallationDirectory).Verdict is not LocationSafetyVerdict.Safe)
         {
             logger.LogInformation("SKIP: Synchronisation Skipped (Development Environment)");
@@ -266,27 +378,32 @@ public sealed class DistributionSynchronisationService : BackgroundService
         }
     }
 
+    private Task RecoverDistributionVersion(CancellationToken stoppingToken)
+        => RecoverDistributionVersion(cancellationToken => ContentBroker.FetchManifest(Variant, options.Host, cancellationToken), Task.Delay, stoppingToken);
+
     /// <summary>
-    ///     Retries the manifest fetch until the distribution version is known, for the case where the fetch failed and the existing local distribution was accepted.
+    ///     Retries the manifest fetch until the CDN answers, for the case where the fetch failed and the existing local distribution was accepted.
     ///     Only the manifest is fetched, never the files, because the match server manager may already be running against this installation by the time this runs.
+    ///     The CDN's version is taken only when the local match server manager is the CDN's build, so pongs never advertise a build that does not run.
     ///     Each failed attempt is logged at debug level so a long outage does not flood the log; the ping responder rebuilds its template as soon as the version arrives.
     /// </summary>
-    private async Task RecoverDistributionVersion(CancellationToken stoppingToken)
+    internal async Task RecoverDistributionVersion(Func<CancellationToken, Task<Manifest>> fetchManifest, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken stoppingToken)
     {
         logger.LogWarning("FAIL: The Distribution Version Is Unknown; Pongs Will Advertise {Version} Until The Manifest Can Be Fetched", UnknownDistributionVersion);
 
         while (stoppingToken.IsCancellationRequested is false && DistributionVersion == UnknownDistributionVersion)
         {
-            try { await Task.Delay(VersionRecoveryDelay, stoppingToken).ConfigureAwait(false); }
+            try { await delay(VersionRecoveryDelay, stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
 
             try
             {
-                Manifest manifest = await ContentBroker.FetchManifest(Variant, options.Host, stoppingToken).ConfigureAwait(false);
+                Manifest manifest = await fetchManifest(stoppingToken).ConfigureAwait(false);
 
-                DistributionVersion = manifest.VersionExecutable;
+                if (await TakeVersionOfTheLocalBuild(manifest, stoppingToken).ConfigureAwait(false))
+                    logger.LogInformation("INIT: Executable Version {Version} Was Recovered Without Synchronising", manifest.VersionExecutable);
 
-                logger.LogInformation("INIT: Executable Version {Version} Was Recovered Without Synchronising", manifest.VersionExecutable);
+                return;
             }
 
             catch (OperationCanceledException)
