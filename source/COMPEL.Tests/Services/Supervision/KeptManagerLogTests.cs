@@ -3,13 +3,13 @@ namespace COMPEL.Tests.Services.Supervision;
 /// <summary>
 ///     Verifies that the console log and error stream file of a match server manager that has ended are kept under the time of the exit, and that the kept copies of each stay bounded.
 /// </summary>
-public sealed class CrashedManagerLogTests
+public sealed class KeptManagerLogTests
 {
     private static readonly DateTime ExitedAt = new (2026, 12, 10, 8, 30, 15, 123, DateTimeKind.Utc);
 
     private static string ScratchDirectory()
     {
-        string directory = Path.Combine(Path.GetTempPath(), "COMPEL-CrashedManagerLogTests-" + Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(Path.GetTempPath(), "COMPEL-KeptManagerLogTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         return directory;
     }
@@ -31,7 +31,7 @@ public sealed class CrashedManagerLogTests
         {
             File.WriteAllText(Path.Combine(directory, "console.log"), "crashed lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             using (Assert.Multiple())
             {
@@ -52,7 +52,7 @@ public sealed class CrashedManagerLogTests
         {
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "crashed lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             using (Assert.Multiple())
             {
@@ -74,11 +74,11 @@ public sealed class CrashedManagerLogTests
             string path = Path.Combine(directory, "error-stream.log");
             File.WriteAllText(path, "crashed lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             File.AppendAllText(path, " survivor lines");
 
-            CrashedManagerLog.KeepErrorStreamAgain(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.KeepErrorStreamAgain(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             using (Assert.Multiple())
             {
@@ -102,7 +102,7 @@ public sealed class CrashedManagerLogTests
             File.WriteAllText(Path.Combine(directory, "console.log"), "manager lines");
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "manager lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, logger, exitCode: 0);
+            KeptManagerLog.Keep(directory, ExitedAt, logger, exitCode: 0);
 
             using (Assert.Multiple())
             {
@@ -135,7 +135,7 @@ public sealed class CrashedManagerLogTests
             File.WriteAllText(Path.Combine(directory, "console.log"), "manager lines");
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "manager lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, logger, exitCode);
+            KeptManagerLog.Keep(directory, ExitedAt, logger, exitCode);
 
             using (Assert.Multiple())
             {
@@ -162,7 +162,7 @@ public sealed class CrashedManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, "console.log"), "new");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: 0);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: 0);
 
             using (Assert.Multiple())
             {
@@ -181,7 +181,7 @@ public sealed class CrashedManagerLogTests
 
         try
         {
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             await Assert.That(Directory.GetFileSystemEntries(directory)).IsEmpty();
         }
@@ -205,7 +205,7 @@ public sealed class CrashedManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, fileName), "new");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
 
             string[] remaining = Directory.GetFiles(directory, $"{keptPrefix}*.log").Select(Path.GetFileName).Order().ToArray()!;
 
@@ -243,7 +243,7 @@ public sealed class CrashedManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, fileName), "new");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
+            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
 
             using (Assert.Multiple())
             {
@@ -276,7 +276,7 @@ public sealed class CrashedManagerLogTests
 
             Exception? thrown = null;
 
-            try { CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode); }
+            try { KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode); }
             catch (Exception exception) { thrown = exception; }
 
             using (Assert.Multiple())

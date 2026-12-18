@@ -3,7 +3,7 @@ namespace COMPEL.Services.Supervision;
 /// <summary>
 ///     Keeps the console log and the error stream file of a match server manager that ended unexpectedly, or that a COMPEL restarted after its own crash ended, which the engine would otherwise overwrite or empty when the next manager starts.
 /// </summary>
-public static class CrashedManagerLog
+public static class KeptManagerLog
 {
     private static readonly KeptFile ConsoleLog = new ("console.log", "console-crashed-", "console-ended-");
 
