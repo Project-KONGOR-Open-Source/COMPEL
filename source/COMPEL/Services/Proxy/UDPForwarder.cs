@@ -75,7 +75,6 @@ internal sealed class UDPForwarder : IDisposable
 
     public UDPForwarder(int publicPort, int localPort, ProxyForwarderKind kind, TimeSpan challengeRenewalInterval, ViolationScoreContainer scoreContainer, AttackIndicatorContainer attackIndicator, TimeProvider timeProvider, ILogger logger)
     {
-        PublicPort = publicPort;
         LocalPort = localPort;
         serverEndPoint = new IPEndPoint(IPAddress.Loopback, localPort);
         this.kind = kind;
@@ -93,6 +92,9 @@ internal sealed class UDPForwarder : IDisposable
         frontSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         DisableConnectionResetReporting(frontSocket);
         frontSocket.Bind(new IPEndPoint(IPAddress.Any, publicPort));
+
+        // The Port Bound, Which The System Chooses When "publicPort" Is 0
+        PublicPort = ((IPEndPoint)frontSocket.LocalEndPoint!).Port;
     }
 
     // On Windows A UDP Socket Reports A Received ICMP Port-Unreachable As A Connection-Reset Error On The Next Socket Operation
