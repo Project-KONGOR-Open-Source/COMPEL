@@ -22,7 +22,7 @@ public static class KeptManagerLog
     ///     The error stream file stays in place, because surviving match servers keep writing to it after the next manager empties it.
     ///     Never throws, as keeping the files must not stop the relaunch.
     /// </summary>
-    public static void Keep(string managerDirectory, DateTime exitedAtUTC, ILogger logger, int? exitCode)
+    public static void Keep(string managerDirectory, DateTime exitedAtUTC, int? exitCode, ILogger logger)
     {
         Keep(managerDirectory, ConsoleLog, exitedAtUTC, false, exitCode, logger);
 
@@ -30,10 +30,10 @@ public static class KeptManagerLog
     }
 
     /// <summary>
-    ///     Copies the error stream file again to the name <see cref="Keep(string, DateTime, ILogger, int?)"/> gave its copy, replacing that copy, just before the next match server manager empties the file, so that the copy also holds what surviving match servers wrote to it until then.
+    ///     Copies the error stream file again to the name <see cref="Keep(string, DateTime, int?, ILogger)"/> gave its copy, replacing that copy, just before the next match server manager empties the file, so that the copy also holds what surviving match servers wrote to it until then.
     ///     Never throws, as keeping the file must not stop the launch.
     /// </summary>
-    public static void KeepErrorStreamAgain(string managerDirectory, DateTime exitedAtUTC, ILogger logger, int? exitCode)
+    public static void KeepErrorStreamAgain(string managerDirectory, DateTime exitedAtUTC, int? exitCode, ILogger logger)
         => Keep(managerDirectory, ErrorStream, exitedAtUTC, true, exitCode, logger);
 
     private static void Keep(string managerDirectory, KeptFile file, DateTime exitedAtUTC, bool inPlace, int? exitCode, ILogger logger)

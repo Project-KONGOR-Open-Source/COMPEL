@@ -358,7 +358,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     /// </summary>
     private void KeepManagerFiles(DateTime endedAtUTC, int? exitCode)
     {
-        KeptManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, logger, exitCode);
+        KeptManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, exitCode, logger);
 
         Interlocked.Exchange(ref keptManagerEnd, new KeptManagerEnd(endedAtUTC, exitCode));
     }
@@ -372,7 +372,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         KeptManagerEnd? end = Volatile.Read(ref keptManagerEnd);
 
         if (end is not null)
-            KeptManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, end.EndedAtUTC, logger, end.ExitCode);
+            KeptManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, end.EndedAtUTC, end.ExitCode, logger);
 
         return end;
     }

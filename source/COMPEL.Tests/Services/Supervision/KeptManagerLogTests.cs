@@ -31,7 +31,7 @@ public sealed class KeptManagerLogTests
         {
             File.WriteAllText(Path.Combine(directory, "console.log"), "crashed lines");
 
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode: null, NullLogger.Instance);
 
             using (Assert.Multiple())
             {
@@ -52,7 +52,7 @@ public sealed class KeptManagerLogTests
         {
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "crashed lines");
 
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode: null, NullLogger.Instance);
 
             using (Assert.Multiple())
             {
@@ -74,11 +74,11 @@ public sealed class KeptManagerLogTests
             string path = Path.Combine(directory, "error-stream.log");
             File.WriteAllText(path, "crashed lines");
 
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode: null, NullLogger.Instance);
 
             File.AppendAllText(path, " survivor lines");
 
-            KeptManagerLog.KeepErrorStreamAgain(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.KeepErrorStreamAgain(directory, ExitedAt, exitCode: null, NullLogger.Instance);
 
             using (Assert.Multiple())
             {
@@ -102,7 +102,7 @@ public sealed class KeptManagerLogTests
             File.WriteAllText(Path.Combine(directory, "console.log"), "manager lines");
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "manager lines");
 
-            KeptManagerLog.Keep(directory, ExitedAt, logger, exitCode: 0);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode: 0, logger);
 
             using (Assert.Multiple())
             {
@@ -135,7 +135,7 @@ public sealed class KeptManagerLogTests
             File.WriteAllText(Path.Combine(directory, "console.log"), "manager lines");
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "manager lines");
 
-            KeptManagerLog.Keep(directory, ExitedAt, logger, exitCode);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode, logger);
 
             using (Assert.Multiple())
             {
@@ -162,7 +162,7 @@ public sealed class KeptManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, "console.log"), "new");
 
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: 0);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode: 0, NullLogger.Instance);
 
             using (Assert.Multiple())
             {
@@ -181,7 +181,7 @@ public sealed class KeptManagerLogTests
 
         try
         {
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode: null, NullLogger.Instance);
 
             await Assert.That(Directory.GetFileSystemEntries(directory)).IsEmpty();
         }
@@ -205,7 +205,7 @@ public sealed class KeptManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, fileName), "new");
 
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode, NullLogger.Instance);
 
             string[] remaining = Directory.GetFiles(directory, $"{keptPrefix}*.log").Select(Path.GetFileName).Order().ToArray()!;
 
@@ -243,7 +243,7 @@ public sealed class KeptManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, fileName), "new");
 
-            KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
+            KeptManagerLog.Keep(directory, ExitedAt, exitCode, NullLogger.Instance);
 
             using (Assert.Multiple())
             {
@@ -276,7 +276,7 @@ public sealed class KeptManagerLogTests
 
             Exception? thrown = null;
 
-            try { KeptManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode); }
+            try { KeptManagerLog.Keep(directory, ExitedAt, exitCode, NullLogger.Instance); }
             catch (Exception exception) { thrown = exception; }
 
             using (Assert.Multiple())
