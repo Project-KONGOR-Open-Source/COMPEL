@@ -31,7 +31,7 @@ public sealed class CrashedManagerLogTests
         {
             File.WriteAllText(Path.Combine(directory, "console.log"), "crashed lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             using (Assert.Multiple())
             {
@@ -52,7 +52,7 @@ public sealed class CrashedManagerLogTests
         {
             File.WriteAllText(Path.Combine(directory, "error-stream.log"), "crashed lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             using (Assert.Multiple())
             {
@@ -74,11 +74,11 @@ public sealed class CrashedManagerLogTests
             string path = Path.Combine(directory, "error-stream.log");
             File.WriteAllText(path, "crashed lines");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             File.AppendAllText(path, " survivor lines");
 
-            CrashedManagerLog.KeepErrorStreamAgain(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.KeepErrorStreamAgain(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             using (Assert.Multiple())
             {
@@ -111,9 +111,9 @@ public sealed class CrashedManagerLogTests
                 await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream.log"))).IsEqualTo("manager lines");
                 await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream-ended-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
                 await Assert.That(Directory.GetFiles(directory, "*-crashed-*.log")).IsEmpty();
-                await Assert.That(logger.Lines).Contains("Kept The Match Server Manager's console.log As console-ended-2026-12-10-08-30-15-123.log");
-                await Assert.That(logger.Lines).Contains("Kept The Match Server Manager's error-stream.log As error-stream-ended-2026-12-10-08-30-15-123.log");
-                await Assert.That(logger.Lines.Any(line => line.Contains("Crashed"))).IsFalse();
+                await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Information, "Kept The Match Server Manager's console.log As console-ended-2026-12-10-08-30-15-123.log"));
+                await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Information, "Kept The Match Server Manager's error-stream.log As error-stream-ended-2026-12-10-08-30-15-123.log"));
+                await Assert.That(logger.Lines.Any(line => line.Message.Contains("Crashed"))).IsFalse();
             }
         }
 
@@ -142,8 +142,8 @@ public sealed class CrashedManagerLogTests
                 await Assert.That(File.ReadAllText(Path.Combine(directory, "console-crashed-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
                 await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream-crashed-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
                 await Assert.That(Directory.GetFiles(directory, "*-ended-*.log")).IsEmpty();
-                await Assert.That(logger.Lines).Contains("Kept The Crashed Match Server Manager's console.log As console-crashed-2026-12-10-08-30-15-123.log");
-                await Assert.That(logger.Lines).Contains("Kept The Crashed Match Server Manager's error-stream.log As error-stream-crashed-2026-12-10-08-30-15-123.log");
+                await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Information, "Kept The Crashed Match Server Manager's console.log As console-crashed-2026-12-10-08-30-15-123.log"));
+                await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Information, "Kept The Crashed Match Server Manager's error-stream.log As error-stream-crashed-2026-12-10-08-30-15-123.log"));
             }
         }
 
@@ -181,7 +181,7 @@ public sealed class CrashedManagerLogTests
 
         try
         {
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: null);
 
             await Assert.That(Directory.GetFileSystemEntries(directory)).IsEmpty();
         }
@@ -287,16 +287,5 @@ public sealed class CrashedManagerLogTests
         }
 
         finally { RemoveScratchDirectory(directory); }
-    }
-
-    private sealed class RecordingLogger : ILogger
-    {
-        public List<string> Lines { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
-
-        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 }

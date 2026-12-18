@@ -240,7 +240,7 @@ public sealed class MatchServerManagerSupervisorTests
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
         string installationDirectory = Path.Combine(runtimeDirectory, "installation");
         FixedInstallationProcesses installationProcesses = new ();
-        RecordingLogger logger = new ();
+        RecordingLogger<MatchServerManagerSupervisor> logger = new ();
 
         try
         {
@@ -277,7 +277,7 @@ public sealed class MatchServerManagerSupervisorTests
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
         FixedInstallationProcesses installationProcesses = new ();
-        RecordingLogger logger = new ();
+        RecordingLogger<MatchServerManagerSupervisor> logger = new ();
 
         try
         {
@@ -496,17 +496,6 @@ public sealed class MatchServerManagerSupervisorTests
         }
 
         public void KillAll() => Interlocked.Increment(ref sweepCount);
-    }
-
-    private sealed class RecordingLogger : ILogger<MatchServerManagerSupervisor>
-    {
-        public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> Lines { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
-
-        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add((logLevel, formatter(state, exception)));
     }
 
     private sealed class StoppableLifetime : IHostApplicationLifetime

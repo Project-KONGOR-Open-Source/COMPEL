@@ -52,7 +52,7 @@ public sealed class ManagerEndingTests
         using (Assert.Multiple())
         {
             await Assert.That(string.Join(",", steps)).IsEqualTo(string.Join(",", ["quit", "wait", "sweep"]));
-            await Assert.That(logger.Lines).Contains("The Match Server Manager Failed While Ending With Exit Code 3; The Sweep Ends What It Left");
+            await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Warning, "The Match Server Manager Failed While Ending With Exit Code 3; The Sweep Ends What It Left"));
         }
     }
 
@@ -108,16 +108,5 @@ public sealed class ManagerEndingTests
         steps.Add(step);
 
         return exit;
-    }
-
-    private sealed class RecordingLogger : ILogger
-    {
-        public List<string> Lines { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
-
-        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 }

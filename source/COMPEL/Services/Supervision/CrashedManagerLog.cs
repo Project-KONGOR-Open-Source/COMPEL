@@ -5,17 +5,9 @@ namespace COMPEL.Services.Supervision;
 /// </summary>
 public static class CrashedManagerLog
 {
-    private const string LogFileName = "console.log";
+    private static readonly KeptFile ConsoleLog = new ("console.log", "console-crashed-", "console-ended-");
 
-    private const string CrashedLogPrefix = "console-crashed-";
-
-    private const string EndedLogPrefix = "console-ended-";
-
-    private const string ErrorStreamFileName = "error-stream.log";
-
-    private const string CrashedErrorStreamPrefix = "error-stream-crashed-";
-
-    private const string EndedErrorStreamPrefix = "error-stream-ended-";
+    private static readonly KeptFile ErrorStream = new ("error-stream.log", "error-stream-crashed-", "error-stream-ended-");
 
     private const string KeptLogExtension = ".log";
 
@@ -30,31 +22,30 @@ public static class CrashedManagerLog
     ///     The error stream file stays in place, because surviving match servers keep writing to it after the next manager empties it.
     ///     Never throws, as keeping the files must not stop the relaunch.
     /// </summary>
-    public static void Keep(string managerDirectory, DateTime exitedAtUTC, ILogger logger, int? exitCode = null)
+    public static void Keep(string managerDirectory, DateTime exitedAtUTC, ILogger logger, int? exitCode)
     {
-        bool exitCodeZero = ManagerExit.IsZero(exitCode);
+        Keep(managerDirectory, ConsoleLog, exitedAtUTC, false, exitCode, logger);
 
-        Keep(managerDirectory, LogFileName, exitCodeZero ? EndedLogPrefix : CrashedLogPrefix, exitedAtUTC, false, exitCodeZero, logger);
-
-        Keep(managerDirectory, ErrorStreamFileName, exitCodeZero ? EndedErrorStreamPrefix : CrashedErrorStreamPrefix, exitedAtUTC, true, exitCodeZero, logger);
+        Keep(managerDirectory, ErrorStream, exitedAtUTC, true, exitCode, logger);
     }
 
     /// <summary>
     ///     Copies the error stream file again to the name <see cref="Keep(string, DateTime, ILogger, int?)"/> gave its copy, replacing that copy, just before the next match server manager empties the file, so that the copy also holds what surviving match servers wrote to it until then.
     ///     Never throws, as keeping the file must not stop the launch.
     /// </summary>
-    public static void KeepErrorStreamAgain(string managerDirectory, DateTime exitedAtUTC, ILogger logger, int? exitCode = null)
+    public static void KeepErrorStreamAgain(string managerDirectory, DateTime exitedAtUTC, ILogger logger, int? exitCode)
+        => Keep(managerDirectory, ErrorStream, exitedAtUTC, true, exitCode, logger);
+
+    private static void Keep(string managerDirectory, KeptFile file, DateTime exitedAtUTC, bool inPlace, int? exitCode, ILogger logger)
     {
+        // An Exit Code Of 0 Says Nothing Of Why The Match Server Manager Ended, So Only The Names And Lines For Any Other Code Call It Crashed
         bool exitCodeZero = ManagerExit.IsZero(exitCode);
 
-        Keep(managerDirectory, ErrorStreamFileName, exitCodeZero ? EndedErrorStreamPrefix : CrashedErrorStreamPrefix, exitedAtUTC, true, exitCodeZero, logger);
-    }
+        string keptPrefix = exitCodeZero ? file.EndedPrefix : file.CrashedPrefix;
 
-    private static void Keep(string managerDirectory, string fileName, string keptPrefix, DateTime exitedAtUTC, bool inPlace, bool exitCodeZero, ILogger logger)
-    {
         try
         {
-            string path = Path.Combine(managerDirectory, fileName);
+            string path = Path.Combine(managerDirectory, file.FileName);
 
             if (File.Exists(path) is false)
                 return;
@@ -67,21 +58,20 @@ public static class CrashedManagerLog
             else
                 File.Move(path, Path.Combine(managerDirectory, keptName));
 
-            // An Exit Code Of 0 Says Nothing Of Why The Match Server Manager Ended, So Only The Lines For Any Other Code Call It Crashed
             if (exitCodeZero)
-                logger.LogInformation("Kept The Match Server Manager's {FileName} As {KeptName}", fileName, keptName);
+                logger.LogInformation("Kept The Match Server Manager's {FileName} As {KeptName}", file.FileName, keptName);
 
             else
-                logger.LogInformation("Kept The Crashed Match Server Manager's {FileName} As {KeptName}", fileName, keptName);
+                logger.LogInformation("Kept The Crashed Match Server Manager's {FileName} As {KeptName}", file.FileName, keptName);
         }
 
         catch (Exception exception)
         {
             if (exitCodeZero)
-                logger.LogWarning(exception, "Could Not Keep The Match Server Manager's {FileName} In {Directory}", fileName, managerDirectory);
+                logger.LogWarning(exception, "Could Not Keep The Match Server Manager's {FileName} In {Directory}", file.FileName, managerDirectory);
 
             else
-                logger.LogWarning(exception, "Could Not Keep The Crashed Match Server Manager's {FileName} In {Directory}", fileName, managerDirectory);
+                logger.LogWarning(exception, "Could Not Keep The Crashed Match Server Manager's {FileName} In {Directory}", file.FileName, managerDirectory);
         }
 
         RemoveOldest(managerDirectory, keptPrefix, logger);
@@ -110,4 +100,6 @@ public static class CrashedManagerLog
             catch (Exception exception) { logger.LogWarning(exception, "Could Not Delete The Old Kept File {FileName}", Path.GetFileName(keptFile)); }
         }
     }
+
+    private sealed record KeptFile(string FileName, string CrashedPrefix, string EndedPrefix);
 }
