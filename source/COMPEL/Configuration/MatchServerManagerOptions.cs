@@ -2,7 +2,7 @@ namespace COMPEL.Configuration;
 
 /// <summary>
 ///     The host-supplied configuration that governs how COMPEL launches and supervises the Heroes Of Newerth match server manager.
-///     These are the cross-platform equivalents of the keys that the legacy COMPEL stored in its "COMPEL.json" file.
+///     These, except <see cref="Processors"/>, are the cross-platform equivalents of the keys that the legacy COMPEL stored in its "COMPEL.json" file.
 /// </summary>
 public sealed class MatchServerManagerOptions
 {

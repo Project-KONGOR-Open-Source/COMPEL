@@ -130,7 +130,7 @@ WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
 builder.WebHost.UseUrls($"http://0.0.0.0:{configuration.ManagementInterfacePort.Value}");
 
-// Options: The Host-Facing Settings Come From "COMPEL.json" (Validated At Startup); The Infrastructure Settings Use Built-In Defaults
+// Options: The Host-Facing Settings Come From "COMPEL.json", And The Processors From COMPEL's Processor Affinity (Validated At Startup); The Infrastructure Settings Use Built-In Defaults
 builder.Services.AddSingleton<IValidateOptions<MatchServerManagerOptions>, MatchServerManagerOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<CDNOptions>, CDNOptionsValidator>();
 

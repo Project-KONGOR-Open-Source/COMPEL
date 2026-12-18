@@ -16,7 +16,8 @@ public sealed class ManagerArgumentsTests
         ServerNamePrefix     = "KONGOR ARENA",
         UseProxy             = true,
         PortRangeOffset      = 0,
-        RuntimeArtefactsPath = "DEFAULT"
+        RuntimeArtefactsPath = "DEFAULT",
+        Processors           = [0, 1]
     };
 
     private static string ArtefactsDirectory => Path.Combine(Path.GetTempPath(), OperatingSystem.IsWindows() ? "HON" : ".HON");
@@ -160,6 +161,7 @@ public sealed class ManagerArgumentsTests
     [Arguments(0xF0L, "4,5,6,7")]
     [Arguments(0b1011L, "0,1,3")]
     [Arguments(long.MinValue, "63")]
+    [Arguments(0L, "")]
     public async Task The_Allowed_Processors_Are_The_Set_Bits_Of_The_Affinity_Mask_In_Order(long affinityMask, string processors)
     {
         await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(affinityMask))).IsEqualTo(processors);

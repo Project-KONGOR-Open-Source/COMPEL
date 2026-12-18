@@ -213,6 +213,22 @@ public sealed class MatchServerManagerOptionsValidatorTests
     }
 
     [Test]
+    public async Task One_Instance_Is_Refused_When_COMPEL_May_Use_No_Processor()
+    {
+        MatchServerManagerOptions options = ValidOptions();
+        options.Processors = ManagerArguments.AllowedProcessors(0);
+        options.Instances = 1;
+
+        ValidateOptionsResult result = Validate(options);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Failed).IsTrue();
+            await Assert.That(result.FailureMessage).Contains("Processors COMPEL May Use (0)");
+        }
+    }
+
+    [Test]
     public async Task A_Negative_Warm_Instances_Target_Is_Rejected()
     {
         MatchServerManagerOptions options = ValidOptions();
