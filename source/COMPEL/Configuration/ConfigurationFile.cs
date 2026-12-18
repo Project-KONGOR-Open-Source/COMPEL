@@ -38,7 +38,7 @@ public sealed class PasswordSetting
 public sealed class InstancesSetting
 {
     public int Value { get; set; } = 1;
-    public string Description => "The number of server instances to spawn. This must be between one and the number of logical processors. The match server manager spreads the instances across the available processors, each of which binds itself to the processor it is assigned.";
+    public string Description => "The number of server instances to spawn. This must be between one and the number of logical processors COMPEL may use. The match server manager spreads the instances across the available processors, each of which binds itself to the processor it is assigned.";
 }
 
 public sealed class WarmInstancesTargetSetting

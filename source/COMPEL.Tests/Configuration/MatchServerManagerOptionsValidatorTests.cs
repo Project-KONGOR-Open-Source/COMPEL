@@ -16,7 +16,8 @@ public sealed class MatchServerManagerOptionsValidatorTests
         ServerNamePrefix     = "KONGOR ARENA",
         UseProxy             = true,
         PortRangeOffset      = 0,
-        RuntimeArtefactsPath = "DEFAULT"
+        RuntimeArtefactsPath = "DEFAULT",
+        Processors           = [0]
     };
 
     private static ValidateOptionsResult Validate(MatchServerManagerOptions options)
@@ -183,6 +184,32 @@ public sealed class MatchServerManagerOptionsValidatorTests
         options.PortRangeOffset = -1;
 
         await Assert.That(Validate(options).Failed).IsTrue();
+    }
+
+    [Test]
+    public async Task More_Instances_Than_The_Processors_COMPEL_May_Use_Are_Refused()
+    {
+        MatchServerManagerOptions options = ValidOptions();
+        options.Processors = ManagerArguments.AllowedProcessors(0xF0);
+        options.Instances = 5;
+
+        ValidateOptionsResult result = Validate(options);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Failed).IsTrue();
+            await Assert.That(result.FailureMessage).Contains("Processors COMPEL May Use (4)");
+        }
+    }
+
+    [Test]
+    public async Task As_Many_Instances_As_The_Processors_COMPEL_May_Use_Are_Accepted()
+    {
+        MatchServerManagerOptions options = ValidOptions();
+        options.Processors = ManagerArguments.AllowedProcessors(0xF0);
+        options.Instances = 4;
+
+        await Assert.That(Validate(options).Succeeded).IsTrue();
     }
 
     [Test]

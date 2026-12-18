@@ -157,6 +157,30 @@ public sealed class ManagerArgumentsTests
     }
 
     [Test]
+    [Arguments(0xF0L, "4,5,6,7")]
+    [Arguments(0b1011L, "0,1,3")]
+    [Arguments(long.MinValue, "63")]
+    public async Task The_Allowed_Processors_Are_The_Set_Bits_Of_The_Affinity_Mask_In_Order(long affinityMask, string processors)
+    {
+        await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(affinityMask))).IsEqualTo(processors);
+    }
+
+    [Test]
+    public async Task Match_Servers_Start_Only_On_The_Allowed_Processors()
+    {
+        MatchServerManagerOptions options = SampleOptions();
+        options.Processors = ManagerArguments.AllowedProcessors(0xF0);
+
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(joined.Contains(@"Set man_allowCPUs 4\,5\,6\,7;")).IsTrue();
+            await Assert.That(joined.Contains("Set man_maxServers 4;")).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task The_User_Directory_Is_Passed_With_Config()
     {
         string[] arguments = Build();

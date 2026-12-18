@@ -6,14 +6,18 @@ namespace COMPEL.Services.Supervision;
 public static class ManagerArguments
 {
     /// <summary>
+    ///     The processors a processor affinity mask allows, by index, in ascending order.
+    /// </summary>
+    public static IReadOnlyList<int> AllowedProcessors(long affinityMask)
+        => [.. Enumerable.Range(0, sizeof(long) * 8).Where(processor => ((affinityMask >> processor) & 1) is 1)];
+
+    /// <summary>
     ///     Builds the argument vector for launching the match server manager: "-manager", "-noconfig", "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager", "-config", "\"directory\"", "-execute", "\"Set ...;Set ...\"", "-masterserver", "host:port", "-ascensionserver", "host:port", "-survivors", "process,process,…" (only when there are survivors), "-controlplane".
     ///     Every value in the "-execute" payload is escaped with <see cref="ConsoleEscaping.Escape"/>, so any character a value holds reaches the match server manager as written.
     ///     The "-execute" payload carries its own literal double quotes because Heroes Of Newerth re-tokenises its command line and requires them; the caller passes the vector verbatim (via <see cref="ProcessStartInfo.ArgumentList"/> on Linux, or joined into <see cref="ProcessStartInfo.Arguments"/> on Windows) so those quotes survive to the process on both platforms.
     /// </summary>
     public static string[] Build(MatchServerManagerOptions options, PortPlan ports, string serverAddress, string masterServerHostAndPort, string artefactsDirectory, IReadOnlyList<int> survivors)
     {
-        int processorCount = Environment.ProcessorCount;
-
         // The Order Of These Settings Is Immaterial: Each "Set" Command Is Applied Independently By The Match Server Manager
         Dictionary<string, string> settings = new ()
         {
@@ -31,12 +35,12 @@ public static class ManagerArguments
             ["man_voiceProxyStartPort"] = ports.LocalVoiceStart.ToString(),
             ["man_voiceProxyEndPort"]   = ports.LocalVoiceEnd.ToString(),
 
-            ["man_maxServers"]          = processorCount.ToString(),
+            ["man_maxServers"]          = options.Processors.Count.ToString(),
             ["man_idleTarget"]          = options.WarmInstancesTarget.ToString(),
             ["man_enableProxy"]         = options.UseProxy ? "true" : "false",
             ["man_broadcastSlaves"]     = "true",
             ["man_autoServersPerCPU"]   = "1",
-            ["man_allowCPUs"]           = string.Join(',', Enumerable.Range(0, processorCount)),
+            ["man_allowCPUs"]           = string.Join(',', options.Processors),
 
             // Shorten The Match Server Manager's Re-Authentication Retry Interval From Its Five-Minute Default
             // The Match Server Manager Re-Authenticates With The Master Server Only While It Is Disconnected From The Chat Server, So Lowering This Lets It Recover A Fresh Registration And Reconnect Within About Half A Minute After A Dropped Connection Instead Of Waiting Out The Default Cycle, At No Steady-State Cost

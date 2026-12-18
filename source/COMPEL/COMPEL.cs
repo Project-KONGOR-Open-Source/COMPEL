@@ -147,6 +147,14 @@ builder.Services.AddOptions<MatchServerManagerOptions>().Configure(options =>
     options.UseProxy             = configuration.UseProxy.Value;
     options.PortRangeOffset      = configuration.PortRangeOffset.Value;
     options.RuntimeArtefactsPath = configuration.RuntimeArtefactsPath.Value;
+
+    using Process process = Process.GetCurrentProcess();
+
+    if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        options.Processors = ManagerArguments.AllowedProcessors(process.ProcessorAffinity);
+
+    else
+        throw new PlatformNotSupportedException("COMPEL Hosts Match Servers On Windows And Linux Only");
 }).ValidateOnStart();
 
 builder.Services.AddOptions<ManagementInterfaceOptions>().Configure(options => options.AuthenticationToken = configuration.ManagementInterfaceAuthenticationToken.Value);
