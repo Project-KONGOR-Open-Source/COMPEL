@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies that the crashed match server manager's console log and error stream file are kept under the time of the exit, and that the kept copies of each stay bounded.
+///     Verifies that the console log and error stream file of a match server manager that has ended are kept under the time of the exit, and that the kept copies of each stay bounded.
 /// </summary>
 public sealed class CrashedManagerLogTests
 {
@@ -92,6 +92,89 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
+    public async Task An_Exit_Code_Of_0_Keeps_The_Files_Under_The_Ended_Name()
+    {
+        string directory = ScratchDirectory();
+        RecordingLogger logger = new ();
+
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "console.log"), "manager lines");
+            File.WriteAllText(Path.Combine(directory, "error-stream.log"), "manager lines");
+
+            CrashedManagerLog.Keep(directory, ExitedAt, logger, exitCode: 0);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.Exists(Path.Combine(directory, "console.log"))).IsFalse();
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "console-ended-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream.log"))).IsEqualTo("manager lines");
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream-ended-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
+                await Assert.That(Directory.GetFiles(directory, "*-crashed-*.log")).IsEmpty();
+                await Assert.That(logger.Lines).Contains("Kept The Match Server Manager's console.log As console-ended-2026-12-10-08-30-15-123.log");
+                await Assert.That(logger.Lines).Contains("Kept The Match Server Manager's error-stream.log As error-stream-ended-2026-12-10-08-30-15-123.log");
+                await Assert.That(logger.Lines.Any(line => line.Contains("Crashed"))).IsFalse();
+            }
+        }
+
+        finally { RemoveScratchDirectory(directory); }
+    }
+
+    [Test]
+    [Arguments(-1)]
+    [Arguments(98)]
+    [Arguments(137)]
+    [Arguments(null)]
+    public async Task Any_Other_Exit_Code_Keeps_The_Files_Under_The_Crashed_Name(int? exitCode)
+    {
+        string directory = ScratchDirectory();
+        RecordingLogger logger = new ();
+
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "console.log"), "manager lines");
+            File.WriteAllText(Path.Combine(directory, "error-stream.log"), "manager lines");
+
+            CrashedManagerLog.Keep(directory, ExitedAt, logger, exitCode);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "console-crashed-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
+                await Assert.That(File.ReadAllText(Path.Combine(directory, "error-stream-crashed-2026-12-10-08-30-15-123.log"))).IsEqualTo("manager lines");
+                await Assert.That(Directory.GetFiles(directory, "*-ended-*.log")).IsEmpty();
+                await Assert.That(logger.Lines).Contains("Kept The Crashed Match Server Manager's console.log As console-crashed-2026-12-10-08-30-15-123.log");
+                await Assert.That(logger.Lines).Contains("Kept The Crashed Match Server Manager's error-stream.log As error-stream-crashed-2026-12-10-08-30-15-123.log");
+            }
+        }
+
+        finally { RemoveScratchDirectory(directory); }
+    }
+
+    [Test]
+    public async Task Keeping_Under_The_Ended_Name_Leaves_The_Crashed_Copies_Alone()
+    {
+        string directory = ScratchDirectory();
+
+        try
+        {
+            for (int index = 1; index <= 12; index++)
+                File.WriteAllText(Path.Combine(directory, KeptName("console-crashed-", ExitedAt.AddHours(-index))), "old");
+
+            File.WriteAllText(Path.Combine(directory, "console.log"), "new");
+
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode: 0);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(Directory.GetFiles(directory, "console-crashed-*.log").Length).IsEqualTo(12);
+                await Assert.That(Directory.GetFiles(directory, "console-ended-*.log").Length).IsEqualTo(1);
+            }
+        }
+
+        finally { RemoveScratchDirectory(directory); }
+    }
+
+    [Test]
     public async Task No_Log_Keeps_Nothing()
     {
         string directory = ScratchDirectory();
@@ -107,9 +190,11 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
-    [Arguments("console.log", "console-crashed-")]
-    [Arguments("error-stream.log", "error-stream-crashed-")]
-    public async Task Only_The_Newest_10_Kept_Copies_Remain(string fileName, string keptPrefix)
+    [Arguments("console.log", "console-crashed-", null)]
+    [Arguments("error-stream.log", "error-stream-crashed-", null)]
+    [Arguments("console.log", "console-ended-", 0)]
+    [Arguments("error-stream.log", "error-stream-ended-", 0)]
+    public async Task Only_The_Newest_10_Kept_Copies_Remain(string fileName, string keptPrefix, int? exitCode)
     {
         string directory = ScratchDirectory();
 
@@ -120,7 +205,7 @@ public sealed class CrashedManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, fileName), "new");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
 
             string[] remaining = Directory.GetFiles(directory, $"{keptPrefix}*.log").Select(Path.GetFileName).Order().ToArray()!;
 
@@ -138,9 +223,11 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
-    [Arguments("console.log", "console-crashed-")]
-    [Arguments("error-stream.log", "error-stream-crashed-")]
-    public async Task Other_Files_Are_Never_Removed(string fileName, string keptPrefix)
+    [Arguments("console.log", "console-crashed-", null)]
+    [Arguments("error-stream.log", "error-stream-crashed-", null)]
+    [Arguments("console.log", "console-ended-", 0)]
+    [Arguments("error-stream.log", "error-stream-ended-", 0)]
+    public async Task Other_Files_Are_Never_Removed(string fileName, string keptPrefix, int? exitCode)
     {
         string directory = ScratchDirectory();
 
@@ -156,7 +243,7 @@ public sealed class CrashedManagerLogTests
 
             File.WriteAllText(Path.Combine(directory, fileName), "new");
 
-            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance);
+            CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode);
 
             using (Assert.Multiple())
             {
@@ -169,9 +256,11 @@ public sealed class CrashedManagerLogTests
     }
 
     [Test]
-    [Arguments("console.log", "console-crashed-")]
-    [Arguments("error-stream.log", "error-stream-crashed-")]
-    public async Task A_Keep_That_Fails_Does_Not_Throw(string fileName, string keptPrefix)
+    [Arguments("console.log", "console-crashed-", null)]
+    [Arguments("error-stream.log", "error-stream-crashed-", null)]
+    [Arguments("console.log", "console-ended-", 0)]
+    [Arguments("error-stream.log", "error-stream-ended-", 0)]
+    public async Task A_Keep_That_Fails_Does_Not_Throw(string fileName, string keptPrefix, int? exitCode)
     {
         string directory = ScratchDirectory();
 
@@ -187,7 +276,7 @@ public sealed class CrashedManagerLogTests
 
             Exception? thrown = null;
 
-            try { CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance); }
+            try { CrashedManagerLog.Keep(directory, ExitedAt, NullLogger.Instance, exitCode); }
             catch (Exception exception) { thrown = exception; }
 
             using (Assert.Multiple())
@@ -198,5 +287,16 @@ public sealed class CrashedManagerLogTests
         }
 
         finally { RemoveScratchDirectory(directory); }
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 }
