@@ -527,46 +527,41 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         => new ControlPlaneClient(InstallationCode.ControlPlaneFolder(distribution.InstallationDirectory)).RequestQuit(processID, ManagerEnding.QuitLimit, CancellationToken.None);
 
     internal void OnProcessExited(object? sender, EventArgs eventArguments)
+        => OnManagerExited(ReadExitCode(sender));
+
+    /// <summary>
+    ///     Handles an exit of the match server manager with <paramref name="exitCode"/>, or <see langword="null"/> when its exit code could not be read: while it is meant to be running, logs the exit and keeps its files, and either way wakes the reconcile loop.
+    /// </summary>
+    internal void OnManagerExited(int? exitCode)
     {
         managerRunning = false;
 
         if (desiredRunning)
         {
-            int? exitCode = LogExit(sender);
+            LogExit(exitCode);
             KeepManagerFiles(DateTime.UtcNow, exitCode);
         }
 
         reconcileSignal.Release();
     }
 
-    /// <summary>
-    ///     Logs the exit of the match server manager, and returns its exit code, or <see langword="null"/> when it cannot be read.
-    /// </summary>
-    private int? LogExit(object? sender)
+    // The Process Object Can Be Disposed By A Concurrent Stop Or Relaunch, In Which Case The Exit Code Is No Longer Readable
+    private static int? ReadExitCode(object? sender)
     {
-        // The Process Object Can Be Disposed By A Concurrent Stop Or Relaunch, In Which Case The Exit Code Is No Longer Readable
-        try
-        {
-            if (sender is not Process process)
-                return null;
+        try { return sender is Process process ? process.ExitCode : null; }
+        catch (InvalidOperationException) { return null; }
+    }
 
-            int exitCode = process.ExitCode;
-
-            if (ManagerExit.IsZero(exitCode))
-                logger.LogInformation("The Match Server Manager Exited With Code 0 And Is Launched Again");
-
-            else
-                logger.LogWarning("{ManagerExit}", ManagerExit.Describe(exitCode, Ports));
-
-            return exitCode;
-        }
-
-        catch (InvalidOperationException)
-        {
+    private void LogExit(int? exitCode)
+    {
+        if (exitCode is not int code)
             logger.LogWarning("The Match Server Manager Exited, And Its Exit Code Could Not Be Read");
 
-            return null;
-        }
+        else if (ManagerExit.IsZero(code))
+            logger.LogInformation("The Match Server Manager Exited With Code 0 And Is Launched Again");
+
+        else
+            logger.LogWarning("{ManagerExit}", ManagerExit.Describe(code, Ports));
     }
 
     /// <summary>

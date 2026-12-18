@@ -252,9 +252,7 @@ public sealed class MatchServerManagerSupervisorTests
             File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "manager lines");
             File.WriteAllText(errorStreamPath, "manager lines");
 
-            using Process manager = ExitedProcess(0);
-
-            supervisor.OnProcessExited(manager, EventArgs.Empty);
+            supervisor.OnManagerExited(0);
 
             File.AppendAllText(errorStreamPath, " survivor lines");
 
@@ -290,9 +288,7 @@ public sealed class MatchServerManagerSupervisorTests
             File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "manager lines");
             File.WriteAllText(Path.Combine(managerDirectory, "error-stream.log"), "manager lines");
 
-            using Process manager = ExitedProcess(3);
-
-            supervisor.OnProcessExited(manager, EventArgs.Empty);
+            supervisor.OnManagerExited(3);
 
             using (Assert.Multiple())
             {
@@ -429,20 +425,6 @@ public sealed class MatchServerManagerSupervisorTests
 
         supervisor.ServerAddress = "127.0.0.1";
         supervisor.LaunchProcess(CancellationToken.None);
-    }
-
-    // A Process That Has Exited With The Given Code, As The Supervisor Sees The Match Server Manager's Exit
-    private static Process ExitedProcess(int exitCode)
-    {
-        ProcessStartInfo startInfo = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("cmd.exe", $"/c exit /b {exitCode}")
-            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", $"exit {exitCode}" } };
-
-        Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("The Process Did Not Start");
-
-        process.WaitForExit();
-
-        return process;
     }
 
     private static void RemoveDirectory(string directory)
