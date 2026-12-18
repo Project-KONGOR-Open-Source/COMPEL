@@ -17,6 +17,4 @@ internal class RecordingLogger : ILogger
 /// <summary>
 ///     A <see cref="RecordingLogger"/> for the classes that take a logger of their own category.
 /// </summary>
-internal sealed class RecordingLogger<TCategoryName> : RecordingLogger, ILogger<TCategoryName>
-{
-}
+internal sealed class RecordingLogger<TCategoryName> : RecordingLogger, ILogger<TCategoryName>;
