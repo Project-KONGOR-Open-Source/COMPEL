@@ -137,17 +137,8 @@ public static class FileLockDetector
 
             try
             {
-                foreach (string fileDescriptor in Directory.EnumerateFileSystemEntries($"/proc/{processID}/fd"))
-                {
-                    FileSystemInfo? target = File.ResolveLinkTarget(fileDescriptor, returnFinalTarget: false);
-
-                    if (target is not null && string.Equals(target.FullName, filePath, StringComparison.Ordinal))
-                    {
-                        processes.Add(new FileLockingProcess(processID, ReadLinuxProcessName(processID)));
-
-                        break;
-                    }
-                }
+                if (HoldsFile(Directory.EnumerateFileSystemEntries($"/proc/{processID}/fd"), filePath))
+                    processes.Add(new FileLockingProcess(processID, ReadLinuxProcessName(processID)));
             }
 
             catch
@@ -157,6 +148,26 @@ public static class FileLockDetector
         }
 
         return processes;
+    }
+
+    /// <summary>
+    ///     Whether one of <paramref name="fileDescriptors"/>, the links under a process's "/proc/&lt;pid&gt;/fd", leads to <paramref name="filePath"/>.
+    /// </summary>
+    internal static bool HoldsFile(IEnumerable<string> fileDescriptors, string filePath)
+    {
+        foreach (string fileDescriptor in fileDescriptors)
+        {
+            FileSystemInfo? target;
+
+            // A Busy Process Can Close A Descriptor Between Its Listing And Its Reading, Which Says Nothing About The Others
+            try { target = File.ResolveLinkTarget(fileDescriptor, returnFinalTarget: false); }
+            catch (IOException) { continue; }
+
+            if (target is not null && string.Equals(target.FullName, filePath, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     private static string ReadLinuxProcessName(int processID)
