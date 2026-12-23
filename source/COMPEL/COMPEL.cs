@@ -258,7 +258,9 @@ try
 
         if (attempt is 0)
             logger.Log(LogCategory.Initialise, @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
-    }, waitCancellation.Token);
+    },
+    reason => logger.Log(LogCategory.Initialise, $@"No Secure Connection To The Master Server Could Be Made: {reason}; Its Certificate Must Come From A Public Authority And Name The Address In ""MasterServer"""),
+    waitCancellation.Token);
 
     if (masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0)
     {

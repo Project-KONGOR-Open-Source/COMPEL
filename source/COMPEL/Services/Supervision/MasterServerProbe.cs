@@ -23,8 +23,9 @@ public static class MasterServerProbe
 
     /// <summary>
     ///     Returns <see langword="true"/> when the master server answers a HEAD request to its health address with a success status, and <see langword="false"/> otherwise, including when it cannot be reached in time.
+    ///     When the attempt failed because no secure connection could be made, the reason, which the innermost exception gives, is reported as well.
     /// </summary>
-    public static async Task<bool> IsReachable(HttpClient client, string masterServer, CancellationToken cancellationToken)
+    public static async Task<bool> IsReachable(HttpClient client, string masterServer, Action<string> reportSecureConnectionFailure, CancellationToken cancellationToken)
     {
         try
         {
@@ -36,6 +37,9 @@ public static class MasterServerProbe
 
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
+            if (exception is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
+                reportSecureConnectionFailure(exception.GetBaseException().Message);
+
             return false;
         }
     }
@@ -56,12 +60,25 @@ public static class MasterServerProbe
     /// <summary>
     ///     Waits until the master server answers, with no overall limit, and returns <see langword="true"/> then.
     ///     Returns <see langword="false"/>, without throwing, once the cancellation token is cancelled, whether during a request or during a wait.
+    ///     The reason why no secure connection could be made is reported at the first attempt that fails this way, and again only when it changes, since waiting does not cure it.
     /// </summary>
-    public static async Task<bool> WaitUntilReachable(HttpClient client, string masterServer, Func<TimeSpan, CancellationToken, Task> delay, Action<int, TimeSpan> reportWait, CancellationToken cancellationToken)
+    public static async Task<bool> WaitUntilReachable(HttpClient client, string masterServer, Func<TimeSpan, CancellationToken, Task> delay, Action<int, TimeSpan> reportWait, Action<string> reportSecureConnectionFailure, CancellationToken cancellationToken)
     {
+        string? reportedReason = null;
+
+        void ReportChangedReason(string reason)
+        {
+            if (reason == reportedReason)
+                return;
+
+            reportedReason = reason;
+
+            reportSecureConnectionFailure(reason);
+        }
+
         for (int attempt = 0; ; attempt++)
         {
-            if (await IsReachable(client, masterServer, cancellationToken).ConfigureAwait(false))
+            if (await IsReachable(client, masterServer, ReportChangedReason, cancellationToken).ConfigureAwait(false))
                 return true;
 
             // A Cancelled Request Is Reported As Unreachable, So The Token Is Checked Before Waiting Again

@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies the master server's health address and the start-up reachability check, using a stub message handler instead of the network.
+///     Verifies the master server's health address and the start-up reachability check, using a stub message handler, or a listener on this computer for the failures of a real connection.
 /// </summary>
 public sealed class MasterServerProbeTests
 {
@@ -35,7 +35,7 @@ public sealed class MasterServerProbeTests
 
         using HttpClient client = new (handler);
 
-        bool reachable = await MasterServerProbe.IsReachable(client, "localhost:5555", CancellationToken.None);
+        bool reachable = await MasterServerProbe.IsReachable(client, "localhost:5555", _ => { }, CancellationToken.None);
 
         using (Assert.Multiple())
         {
@@ -53,8 +53,103 @@ public sealed class MasterServerProbeTests
 
         using (Assert.Multiple())
         {
-            await Assert.That(await MasterServerProbe.IsReachable(unavailable, "localhost:5555", CancellationToken.None)).IsFalse();
-            await Assert.That(await MasterServerProbe.IsReachable(throwing, "localhost:5555", CancellationToken.None)).IsFalse();
+            await Assert.That(await MasterServerProbe.IsReachable(unavailable, "localhost:5555", _ => { }, CancellationToken.None)).IsFalse();
+            await Assert.That(await MasterServerProbe.IsReachable(throwing, "localhost:5555", _ => { }, CancellationToken.None)).IsFalse();
+        }
+    }
+
+    // Answers One Connection On A Port The Operating System Chooses, And Gives The Reasons The Probe Reports For It
+    private static async Task<(bool Reachable, IReadOnlyList<string> Reasons)> ProbeOverHTTPS(Func<NetworkStream, Task> answer)
+    {
+        using TcpListener listener = new (IPAddress.Loopback, 0);
+
+        listener.Start();
+
+        async Task Serve()
+        {
+            using TcpClient connection = await listener.AcceptTcpClientAsync();
+
+            // The Probe Gives The Connection Up, Which May Reach This End As An Error
+            try { await answer(connection.GetStream()); }
+            catch (Exception exception) when (exception is IOException or AuthenticationException) { }
+        }
+
+        Task server = Serve();
+        List<string> reasons = [];
+
+        using HttpClient client = new () { Timeout = TimeSpan.FromSeconds(10) };
+
+        bool reachable = await MasterServerProbe.IsReachable(client, $"https://{listener.LocalEndpoint}", reasons.Add, CancellationToken.None);
+
+        await server.WaitAsync(TimeSpan.FromSeconds(10));
+
+        return (reachable, reasons);
+    }
+
+    // Windows Takes No Server Certificate Whose Key Is Held Only In Memory, So The Listener Can Use One Only On Linux
+    [Test]
+    [ExcludeOn(OS.Windows)]
+    public async Task A_Refused_Certificate_Is_Reported_With_Its_Reason()
+    {
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        CertificateRequest request = new ("CN=127.0.0.1", key, HashAlgorithmName.SHA256);
+        SubjectAlternativeNameBuilder names = new ();
+
+        names.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(names.Build());
+
+        using X509Certificate2 certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+
+        (bool reachable, IReadOnlyList<string> reasons) = await ProbeOverHTTPS(async stream =>
+        {
+            await using SslStream secureStream = new (stream);
+
+            await secureStream.AuthenticateAsServerAsync(certificate);
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reachable).IsFalse();
+            await Assert.That(reasons).IsEquivalentTo(new[] { "The remote certificate is invalid because of errors in the certificate chain: UntrustedRoot" });
+        }
+    }
+
+    [Test]
+    public async Task An_HTTPS_Request_Answered_Over_Plain_HTTP_Is_Reported_With_Its_Reason()
+    {
+        (bool reachable, IReadOnlyList<string> reasons) = await ProbeOverHTTPS(async stream =>
+        {
+            // Closing The Connection With The Request Unread Would Reset It Before The Answer Arrives
+            await stream.ReadAtLeastAsync(new byte[4096], 1);
+            await stream.WriteAsync("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"u8.ToArray());
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reachable).IsFalse();
+            await Assert.That(reasons).IsEquivalentTo(new[] { "Cannot determine the frame size or a corrupted frame was received." });
+        }
+    }
+
+    [Test]
+    public async Task A_Refused_Plain_HTTP_Connection_Reports_No_Failed_Secure_Connection()
+    {
+        // A Port That Is Bound But Not Listened On Refuses Every Connection, And No Other Program Can Take It Meanwhile
+        using Socket socket = new (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+
+        List<string> reasons = [];
+
+        using HttpClient client = new () { Timeout = TimeSpan.FromSeconds(10) };
+
+        bool reachable = await MasterServerProbe.IsReachable(client, $"{socket.LocalEndPoint}", reasons.Add, CancellationToken.None);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reachable).IsFalse();
+            await Assert.That(reasons).IsEmpty();
         }
     }
 
@@ -73,6 +168,9 @@ public sealed class MasterServerProbeTests
     private static Func<CancellationToken, HttpResponseMessage> Answer(HttpStatusCode statusCode) => _ => new HttpResponseMessage(statusCode);
 
     private static Func<CancellationToken, HttpResponseMessage> Failure() => _ => throw new HttpRequestException("Connection Refused");
+
+    private static Func<CancellationToken, HttpResponseMessage> SecureConnectionFailure(string reason)
+        => _ => throw new HttpRequestException(HttpRequestError.SecureConnectionError, "The SSL connection could not be established, see inner exception.", new AuthenticationException(reason));
 
     [Test]
     public async Task The_Retry_Delay_Doubles_Up_To_Its_Limit()
@@ -97,7 +195,7 @@ public sealed class MasterServerProbeTests
 
         using HttpClient client = new (handler);
 
-        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), CancellationToken.None);
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), _ => { }, CancellationToken.None);
 
         using (Assert.Multiple())
         {
@@ -119,7 +217,7 @@ public sealed class MasterServerProbeTests
 
         using HttpClient client = new (handler);
 
-        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, token) => { delays.Add(delay); delayTokens.Add(token); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), source.Token);
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, token) => { delays.Add(delay); delayTokens.Add(token); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), _ => { }, source.Token);
 
         using (Assert.Multiple())
         {
@@ -129,6 +227,27 @@ public sealed class MasterServerProbeTests
             await Assert.That(delays).IsEquivalentTo(new[] { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2) }, CollectionOrdering.Matching);
             await Assert.That(delayTokens.All(token => token == source.Token)).IsTrue();
             await Assert.That(delayTokens.Count).IsEqualTo(2);
+        }
+    }
+
+    [Test]
+    public async Task A_Failed_Secure_Connection_Is_Reported_Again_Only_When_Its_Reason_Changes()
+    {
+        QueueHandler handler = new (new ([Failure(), SecureConnectionFailure("Untrusted"), SecureConnectionFailure("Untrusted"), Failure(), SecureConnectionFailure("Untrusted"), SecureConnectionFailure("Expired"), Answer(HttpStatusCode.OK)]));
+        List<string> reasons = [];
+        List<TimeSpan> delays = [];
+        List<(int Attempt, TimeSpan Delay)> waits = [];
+
+        using HttpClient client = new (handler);
+
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "https://localhost:5558", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), reasons.Add, CancellationToken.None);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reachable).IsTrue();
+            await Assert.That(reasons).IsEquivalentTo(new[] { "Untrusted", "Expired" }, CollectionOrdering.Matching);
+            await Assert.That(waits.Select(wait => wait.Attempt)).IsEquivalentTo(new[] { 0, 1, 2, 3, 4, 5 }, CollectionOrdering.Matching);
+            await Assert.That(delays.Select(delay => (int) delay.TotalSeconds)).IsEquivalentTo(new[] { 1, 2, 4, 8, 16, 30 }, CollectionOrdering.Matching);
         }
     }
 
@@ -143,7 +262,7 @@ public sealed class MasterServerProbeTests
 
         using HttpClient client = new (handler);
 
-        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (_, _) => { }, CancellationToken.None);
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (_, _) => { }, _ => { }, CancellationToken.None);
 
         using (Assert.Multiple())
         {
@@ -174,7 +293,7 @@ public sealed class MasterServerProbeTests
             }
 
             return Task.CompletedTask;
-        }, (_, _) => { }, source.Token);
+        }, (_, _) => { }, _ => { }, source.Token);
 
         using (Assert.Multiple())
         {
@@ -204,7 +323,7 @@ public sealed class MasterServerProbeTests
         int delayCalls = 0;
         int waitCalls = 0;
 
-        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (_, _) => { delayCalls++; return Task.CompletedTask; }, (_, _) => waitCalls++, source.Token);
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (_, _) => { delayCalls++; return Task.CompletedTask; }, (_, _) => waitCalls++, _ => { }, source.Token);
 
         using (Assert.Multiple())
         {
@@ -224,7 +343,7 @@ public sealed class MasterServerProbeTests
 
         using HttpClient client = new (handler);
 
-        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), CancellationToken.None);
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "localhost:5555", (delay, _) => { delays.Add(delay); return Task.CompletedTask; }, (attempt, delay) => waits.Add((attempt, delay)), _ => { }, CancellationToken.None);
 
         using (Assert.Multiple())
         {
