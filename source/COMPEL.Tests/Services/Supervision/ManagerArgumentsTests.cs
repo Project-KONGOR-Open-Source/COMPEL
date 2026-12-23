@@ -16,7 +16,8 @@ public sealed class ManagerArgumentsTests
         ServerNamePrefix     = "KONGOR ARENA",
         UseProxy             = true,
         PortRangeOffset      = 0,
-        RuntimeArtefactsPath = "DEFAULT"
+        RuntimeArtefactsPath = "DEFAULT",
+        Processors           = [0, 1]
     };
 
     private static string ArtefactsDirectory => Path.Combine(Path.GetTempPath(), OperatingSystem.IsWindows() ? "HON" : ".HON");
@@ -154,6 +155,45 @@ public sealed class ManagerArgumentsTests
         string joined = string.Join(' ', Build());
 
         await Assert.That(joined.Contains("Set man_port 1135")).IsTrue();
+    }
+
+    [Test]
+    [Arguments(new byte[] { 0x0F }, "0,1,2,3")]
+    [Arguments(new byte[] { 0xF0 }, "4,5,6,7")]
+    [Arguments(new byte[] { 0x0B, 0x81 }, "0,1,3,8,15")]
+    [Arguments(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0x80, 0x01, 0, 0, 0, 0, 0, 0, 0x80 }, "63,64,127")]
+    [Arguments(new byte[] { 0, 0 }, "")]
+    public async Task The_Allowed_Processors_Are_The_Set_Bits_Of_The_Affinity_Mask_In_Order(byte[] affinityMask, string processors)
+    {
+        await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(affinityMask))).IsEqualTo(processors);
+    }
+
+    [Test]
+    [ExcludeOn(OS.Windows)]
+    [SupportedOSPlatform("linux")]
+    public async Task The_Kernels_Answer_Agrees_With_The_Process_Affinity_Below_The_65th_Processor()
+    {
+        using Process process = Process.GetCurrentProcess();
+
+        IReadOnlyList<int> fromProcess = ManagerArguments.AllowedProcessors(BitConverter.GetBytes((long) process.ProcessorAffinity));
+        IReadOnlyList<int> fromKernel = ManagerArguments.AllowedProcessorsOnLinux();
+
+        await Assert.That(string.Join(',', fromKernel.Where(processor => processor < 64))).IsEqualTo(string.Join(',', fromProcess));
+    }
+
+    [Test]
+    public async Task Match_Servers_Start_Only_On_The_Allowed_Processors()
+    {
+        MatchServerManagerOptions options = SampleOptions();
+        options.Processors = ManagerArguments.AllowedProcessors([0xF0]);
+
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(joined.Contains(@"Set man_allowCPUs 4\,5\,6\,7;")).IsTrue();
+            await Assert.That(joined.Contains("Set man_maxServers 4;")).IsTrue();
+        }
     }
 
     [Test]

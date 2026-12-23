@@ -36,13 +36,11 @@ public sealed partial class MatchServerManagerOptionsValidator : IValidateOption
         else if (options.Password.Contains((char)0))
             failures.Add(@"""Password"" Must Not Contain A Null Character");
 
-        int processorCount = Environment.ProcessorCount;
-
         if (options.Instances < 1)
             failures.Add(@"""Instances"" Must Be At Least One");
 
-        else if (options.Instances > processorCount)
-            failures.Add($@"""Instances"" ({options.Instances}) Must Not Exceed The Number Of Logical Processors ({processorCount})");
+        else if (options.Instances > options.Processors.Count)
+            failures.Add($@"""Instances"" ({options.Instances}) Must Not Exceed The Number Of Logical Processors COMPEL May Use ({options.Processors.Count})");
 
         if (options.WarmInstancesTarget < 0)
             failures.Add(@"""WarmInstancesTarget"" Must Not Be Negative");

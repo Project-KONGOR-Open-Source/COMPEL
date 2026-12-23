@@ -235,6 +235,75 @@ public sealed class MatchServerManagerSupervisorTests
     }
 
     [Test]
+    public async Task An_Exit_Code_Of_0_Keeps_The_Files_Under_The_Ended_Name()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
+        FixedInstallationProcesses installationProcesses = new ();
+        RecordingLogger<MatchServerManagerSupervisor> logger = new ();
+
+        try
+        {
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, null, logger);
+
+            string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
+            string errorStreamPath = Path.Combine(managerDirectory, "error-stream.log");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "manager lines");
+            File.WriteAllText(errorStreamPath, "manager lines");
+
+            supervisor.OnManagerExited(0);
+
+            File.AppendAllText(errorStreamPath, " survivor lines");
+
+            await Assert.That(() => LaunchUnstartable(supervisor, installationDirectory)).Throws<Win32Exception>();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(File.Exists(Path.Combine(managerDirectory, "console.log"))).IsFalse();
+                await Assert.That(Directory.GetFiles(managerDirectory, "console-ended-*.log").Select(File.ReadAllText)).Contains("manager lines");
+                await Assert.That(Directory.GetFiles(managerDirectory, "error-stream-ended-*.log").Select(File.ReadAllText)).Contains("manager lines survivor lines");
+                await Assert.That(Directory.GetFiles(managerDirectory, "*-crashed-*.log")).IsEmpty();
+                await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Information, "The Match Server Manager Exited With Code 0 And Is Launched Again"));
+                await Assert.That(logger.Lines.Any(line => line.Message.Contains("Crashed"))).IsFalse();
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
+    public async Task Any_Other_Exit_Code_Keeps_The_Files_Under_The_Crashed_Name()
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        FixedInstallationProcesses installationProcesses = new ();
+        RecordingLogger<MatchServerManagerSupervisor> logger = new ();
+
+        try
+        {
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses), runtimeDirectory, null, logger);
+
+            string managerDirectory = Path.Combine(runtimeDirectory, OperatingSystem.IsWindows() ? "HON" : ".HON", "server-manager");
+            Directory.CreateDirectory(managerDirectory);
+            File.WriteAllText(Path.Combine(managerDirectory, "console.log"), "manager lines");
+            File.WriteAllText(Path.Combine(managerDirectory, "error-stream.log"), "manager lines");
+
+            supervisor.OnManagerExited(3);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(Directory.GetFiles(managerDirectory, "console-crashed-*.log").Length).IsEqualTo(1);
+                await Assert.That(Directory.GetFiles(managerDirectory, "error-stream-crashed-*.log").Length).IsEqualTo(1);
+                await Assert.That(Directory.GetFiles(managerDirectory, "*-ended-*.log")).IsEmpty();
+                await Assert.That(logger.Lines).Contains((Microsoft.Extensions.Logging.LogLevel.Warning, "The Match Server Manager Exited With Code 3"));
+                await Assert.That(logger.Lines.Any(line => line.Message.StartsWith("Kept The Crashed Match Server Manager's console.log As console-crashed-"))).IsTrue();
+            }
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
     public async Task A_Launch_That_Fails_To_Start_The_Manager_Leaves_The_Error_Stream_File_To_Be_Copied_Again_At_The_Next_Launch()
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
@@ -295,7 +364,7 @@ public sealed class MatchServerManagerSupervisorTests
 
             // A Stand-In For The Manager, Which Runs Until It Is Ended
             Directory.CreateDirectory(installationDirectory);
-            File.WriteAllText(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "#!/bin/sh\nexec sleep infinity\n");
+            StandInPrograms.Write(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "#!/bin/sh\nexec sleep infinity\n");
 
             supervisor.ServerAddress = "127.0.0.1";
 
@@ -376,7 +445,7 @@ public sealed class MatchServerManagerSupervisorTests
     private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution)
         => Supervisor(installationProcesses, applicationLifetime, distribution, "DEFAULT", null);
 
-    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution, string runtimeArtefactsPath, PreviousManager? previousManager)
+    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution, string runtimeArtefactsPath, PreviousManager? previousManager, ILogger<MatchServerManagerSupervisor>? logger = null)
     {
         MatchServerManagerOptions options = new ()
         {
@@ -405,7 +474,7 @@ public sealed class MatchServerManagerSupervisorTests
             installationProcesses,
             ports,
             applicationLifetime,
-            NullLogger<MatchServerManagerSupervisor>.Instance,
+            logger ?? NullLogger<MatchServerManagerSupervisor>.Instance,
             previousManager
         );
     }

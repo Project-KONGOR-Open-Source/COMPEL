@@ -14,17 +14,14 @@ public sealed class UDPForwarderTests
     [Test]
     public async Task A_Datagram_Is_Relayed_To_The_Server_And_The_Reply_Is_Relayed_Back_To_The_Client()
     {
-        int publicPort = FreeUDPPort();
-        int localPort = FreeUDPPort();
-
         using Socket server = new (AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
 
-        server.Bind(new IPEndPoint(IPAddress.Loopback, localPort));
+        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
         ViolationScoreContainer container = new (TimeProvider.System);
         AttackIndicatorContainer attackIndicator = new (TimeProvider.System);
 
-        using UDPForwarder forwarder = new (publicPort, localPort, ProxyForwarderKind.Game, TimeSpan.FromSeconds(10), container, attackIndicator, TimeProvider.System, NullLogger.Instance);
+        using UDPForwarder forwarder = new (0, BoundPort(server), ProxyForwarderKind.Game, TimeSpan.FromSeconds(10), container, attackIndicator, TimeProvider.System, NullLogger.Instance);
 
         using CancellationTokenSource lifetime = new ();
 
@@ -36,7 +33,7 @@ public sealed class UDPForwarderTests
 
             client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
-            IPEndPoint publicEndPoint = new (IPAddress.Loopback, publicPort);
+            IPEndPoint publicEndPoint = new (IPAddress.Loopback, forwarder.PublicPort);
 
             // The Proxy Is No Longer A Transparent Relay: A Game Datagram Shorter Than The Reader's Minimum Is Dropped Unread, So The Probe Must Be Long Enough To Be Judged On Its Contents Rather Than Its Length
             // Its Challenge Field Is Left Zero, Which Is The Unauthenticated Case: Zero Never Matches An Issued Challenge Because "SendChallenge" Skips It
@@ -103,13 +100,15 @@ public sealed class UDPForwarderTests
     [Test]
     public async Task Successive_Challenges_Are_Not_Consecutive()
     {
-        int publicPort = FreeUDPPort();
-        int localPort = FreeUDPPort();
+        // A Server Which Never Answers, As Only The Challenges Are Read
+        using Socket server = new (AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+
+        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
         ViolationScoreContainer container = new (TimeProvider.System);
         AttackIndicatorContainer attackIndicator = new (TimeProvider.System);
 
-        using UDPForwarder forwarder = new (publicPort, localPort, ProxyForwarderKind.Game, TimeSpan.FromSeconds(10), container, attackIndicator, TimeProvider.System, NullLogger.Instance);
+        using UDPForwarder forwarder = new (0, BoundPort(server), ProxyForwarderKind.Game, TimeSpan.FromSeconds(10), container, attackIndicator, TimeProvider.System, NullLogger.Instance);
 
         using CancellationTokenSource lifetime = new ();
 
@@ -121,7 +120,7 @@ public sealed class UDPForwarderTests
             client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
             // Establishing A Session Triggers The Initial Challenge; This Datagram Is Deliberately Too Short And Is Dropped, Because A Client Sending Nothing Valid Must Still Be Challenged Or It Could Never Learn A Challenge To Echo
-            await client.SendToAsync(Encoding.UTF8.GetBytes("HELLO"), SocketFlags.None, new IPEndPoint(IPAddress.Loopback, publicPort));
+            await client.SendToAsync(Encoding.UTF8.GetBytes("HELLO"), SocketFlags.None, new IPEndPoint(IPAddress.Loopback, forwarder.PublicPort));
 
             // Flush Any Challenges Buffered From Session Creation So The Two Values Compared Below Are Read In Issue Order
             await DrainUntilIdle(client);
@@ -1296,14 +1295,8 @@ public sealed class UDPForwarderTests
         }
     }
 
-    private static int FreeUDPPort()
-    {
-        using Socket probe = new (AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-
-        probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-
-        return probe.LocalEndPoint is IPEndPoint endpoint ? endpoint.Port : throw new InvalidOperationException("Could Not Determine A Free UDP Port");
-    }
+    private static int BoundPort(Socket socket)
+        => socket.LocalEndPoint is IPEndPoint endpoint ? endpoint.Port : throw new InvalidOperationException("Could Not Determine The Bound UDP Port");
 
     private static byte[] GameDatagram(uint challenge, ushort counter)
     {
@@ -1335,23 +1328,19 @@ public sealed class UDPForwarderTests
         {
             TimeProvider clock = timeProvider ?? TimeProvider.System;
 
-            int publicPort = FreeUDPPort();
-
             server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
-            int localPort = server.LocalEndPoint is IPEndPoint boundServer ? boundServer.Port : throw new InvalidOperationException("Could Not Determine The Bound UDP Port");
-
             Scores = new ViolationScoreContainer(clock);
             AttackIndicator = new AttackIndicatorContainer(clock);
-            Forwarder = new UDPForwarder(publicPort, localPort, kind, TimeSpan.FromSeconds(10), Scores, AttackIndicator, clock, NullLogger.Instance);
+            Forwarder = new UDPForwarder(0, BoundPort(server), kind, TimeSpan.FromSeconds(10), Scores, AttackIndicator, clock, NullLogger.Instance);
 
             run = Forwarder.Run(lifetime.Token);
 
             client = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
-            publicEndPoint = new IPEndPoint(IPAddress.Loopback, publicPort);
+            publicEndPoint = new IPEndPoint(IPAddress.Loopback, Forwarder.PublicPort);
         }
 
         internal UDPForwarder Forwarder { get; }

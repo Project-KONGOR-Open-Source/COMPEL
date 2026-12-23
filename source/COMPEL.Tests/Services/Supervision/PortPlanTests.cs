@@ -89,7 +89,7 @@ public sealed class PortPlanTests
                         RuntimeArtefactsPath = "DEFAULT"
                     };
 
-                    // Only The Port Window Decides Which Plans Are Accepted Here, Since The Processor Count Of This Machine Is Not Under Test
+                    // Only The Port Window Decides Which Plans Are Accepted Here, Since The Processors COMPEL May Use Are Not Under Test
                     if (validator.Validate(null, options).Failures?.Any(failure => failure.Contains("Bleed Outside")) ?? false)
                         continue;
 

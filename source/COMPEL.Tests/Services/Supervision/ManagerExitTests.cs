@@ -1,10 +1,22 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies the description of a match server manager exit that is logged when the match server manager stops while it is meant to be running.
+///     Verifies the check for an exit code of 0, and the description of a match server manager exit that is logged when the match server manager stops while it is meant to be running.
 /// </summary>
 public sealed class ManagerExitTests
 {
+    // 137 Is The Code .NET Reports For A Process That SIGKILL Ended On Linux, And NULL Stands For A Code That Could Not Be Read
+    [Test]
+    [Arguments(0, true)]
+    [Arguments(-1, false)]
+    [Arguments(98, false)]
+    [Arguments(137, false)]
+    [Arguments(null, false)]
+    public async Task Only_Exit_Code_0_Is_Zero(int? exitCode, bool zero)
+    {
+        await Assert.That(ManagerExit.IsZero(exitCode)).IsEqualTo(zero);
+    }
+
     [Test]
     public async Task A_Port_Exit_Names_The_Port()
     {

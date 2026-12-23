@@ -2,7 +2,7 @@ namespace COMPEL.Configuration;
 
 /// <summary>
 ///     The host-supplied configuration that governs how COMPEL launches and supervises the Heroes Of Newerth match server manager.
-///     These are the cross-platform equivalents of the keys that the legacy COMPEL stored in its "COMPEL.json" file.
+///     These, except <see cref="Processors"/>, are the cross-platform equivalents of the keys that the legacy COMPEL stored in its "COMPEL.json" file.
 /// </summary>
 public sealed class MatchServerManagerOptions
 {
@@ -17,7 +17,7 @@ public sealed class MatchServerManagerOptions
     public string Password { get; set; } = string.Empty;
 
     /// <summary>
-    ///     The number of server instances to spawn. Must be between one and the number of logical processors.
+    ///     The number of server instances to spawn. Must be between one and the number of logical processors COMPEL may use.
     /// </summary>
     public int Instances { get; set; } = 1;
 
@@ -62,4 +62,10 @@ public sealed class MatchServerManagerOptions
     ///     This applies on every platform.
     /// </summary>
     public string RuntimeArtefactsPath { get; set; } = "DEFAULT";
+
+    /// <summary>
+    ///     The processors COMPEL may use, which the match server manager and its match servers inherit.
+    ///     These come from COMPEL's own processor affinity, not from its configuration file, so an operator restricts them by starting COMPEL with a processor affinity.
+    /// </summary>
+    public IReadOnlyList<int> Processors { get; set; } = [];
 }

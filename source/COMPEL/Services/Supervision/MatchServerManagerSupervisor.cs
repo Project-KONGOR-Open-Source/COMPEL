@@ -35,8 +35,8 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
     private PreviousManager? previousManager;
     private long lastAttemptTicks;
 
-    // Zero, Or The Time In Ticks At Which The Match Server Manager Whose Files Were Kept Last Ended, Whose Error Stream File The Next Launch Copies Again
-    private long crashedManagerEndTicks;
+    // NULL, Or The End Of The Match Server Manager Whose Files Were Kept Last, Whose Error Stream File The Next Launch Copies Again
+    private KeptManagerEnd? keptManagerEnd;
 
     // A Previous Match Server Manager Is Registered Only When One Was Named, So It Defaults To None; COMPEL Always Registers The Uptime Sentry Service's Channel
     public MatchServerManagerSupervisor(IOptions<MatchServerManagerOptions> options, DistributionSynchronisationService distribution, UDPProxyService proxy, AddressResolver addressResolver, ArtefactsLocator artefacts, IInstallationProcesses installationProcesses, PortPlan ports, IHostApplicationLifetime applicationLifetime, ILogger<MatchServerManagerSupervisor> logger, PreviousManager? previousManager = null, SentryChannel? sentryChannel = null)
@@ -283,13 +283,13 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         process.Exited += OnProcessExited;
 
         // As Late As Possible, So That The Copy Misses Only What Surviving Match Servers Write During The New Match Server Manager's Own Start-Up
-        long crashedManagerEndedAtTicks = KeepCrashedManagerErrorStreamAgain();
+        KeptManagerEnd? copiedManagerEnd = KeepManagerErrorStreamAgain();
 
         if (process.Start() is false)
             throw new InvalidOperationException("The Match Server Manager Process Failed To Start");
 
         // Only A Match Server Manager That Started Empties The File, So A Launch That Failed Leaves The Next One To Copy It Again; One That Has Already Exited And Had Its Own Files Kept Is Left Alone
-        Interlocked.CompareExchange(ref crashedManagerEndTicks, 0, crashedManagerEndedAtTicks);
+        Interlocked.CompareExchange(ref keptManagerEnd, null, copiedManagerEnd);
 
         managerProcess = process;
         managerRunning = true;
@@ -350,31 +350,31 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         EndManager(previous);
 
         // The New Match Server Manager Would Overwrite The Console Log And Empty The Error Stream File, And The One Still Running After Its Kill May Hold The Log Open, Which Only Fails Its Keep
-        KeepCrashedManagerFiles(DateTime.UtcNow);
+        KeepManagerFiles(DateTime.UtcNow, exitCode: null);
     }
 
     /// <summary>
-    ///     Keeps the console log and the error stream file of a match server manager that crashed, or that a crashed COMPEL left running, and has the next launch copy the error stream file again, as surviving match servers keep writing to it until the new match server manager empties it.
+    ///     Keeps the console log and the error stream file of a match server manager that exited unexpectedly, or that a crashed COMPEL left running, and has the next launch copy the error stream file again, as surviving match servers keep writing to it until the new match server manager empties it.
     /// </summary>
-    private void KeepCrashedManagerFiles(DateTime endedAtUTC)
+    private void KeepManagerFiles(DateTime endedAtUTC, int? exitCode)
     {
-        CrashedManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, logger);
+        KeptManagerLog.Keep(artefacts.ManagerDirectory, endedAtUTC, exitCode, logger);
 
-        Interlocked.Exchange(ref crashedManagerEndTicks, endedAtUTC.Ticks);
+        Interlocked.Exchange(ref keptManagerEnd, new KeptManagerEnd(endedAtUTC, exitCode));
     }
 
     /// <summary>
     ///     Copies the error stream file of the match server manager whose files were kept last again, replacing its copy, so that the copy holds what surviving match servers wrote to it until the new match server manager empties it at its start.
-    ///     Returns the time in ticks at which that match server manager ended, or zero when no copy is due, for the launch to clear once the new match server manager has started.
+    ///     Returns the end of that match server manager, or <see langword="null"/> when no copy is due, for the launch to clear once the new match server manager has started.
     /// </summary>
-    private long KeepCrashedManagerErrorStreamAgain()
+    private KeptManagerEnd? KeepManagerErrorStreamAgain()
     {
-        long endedAtTicks = Interlocked.Read(ref crashedManagerEndTicks);
+        KeptManagerEnd? end = Volatile.Read(ref keptManagerEnd);
 
-        if (endedAtTicks is not 0)
-            CrashedManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, new DateTime(endedAtTicks, DateTimeKind.Utc), logger);
+        if (end is not null)
+            KeptManagerLog.KeepErrorStreamAgain(artefacts.ManagerDirectory, end.EndedAtUTC, end.ExitCode, logger);
 
-        return endedAtTicks;
+        return end;
     }
 
     private void EndManager(PreviousManager previous)
@@ -527,31 +527,41 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         => new ControlPlaneClient(InstallationCode.ControlPlaneFolder(distribution.InstallationDirectory)).RequestQuit(processID, ManagerEnding.QuitLimit, CancellationToken.None);
 
     internal void OnProcessExited(object? sender, EventArgs eventArguments)
+        => OnManagerExited(ReadExitCode(sender));
+
+    /// <summary>
+    ///     Handles an exit of the match server manager with <paramref name="exitCode"/>, or <see langword="null"/> when its exit code could not be read: while it is meant to be running, logs the exit and keeps its files, and either way wakes the reconcile loop.
+    /// </summary>
+    internal void OnManagerExited(int? exitCode)
     {
         managerRunning = false;
 
         if (desiredRunning)
         {
-            LogExit(sender);
-            KeepCrashedManagerFiles(DateTime.UtcNow);
+            LogExit(exitCode);
+            KeepManagerFiles(DateTime.UtcNow, exitCode);
         }
 
         reconcileSignal.Release();
     }
 
-    private void LogExit(object? sender)
+    // The Process Object Can Be Disposed By A Concurrent Stop Or Relaunch, In Which Case The Exit Code Is No Longer Readable
+    private static int? ReadExitCode(object? sender)
     {
-        // The Process Object Can Be Disposed By A Concurrent Stop Or Relaunch, In Which Case The Exit Code Is No Longer Readable
-        try
-        {
-            if (sender is Process process)
-                logger.LogWarning("{ManagerExit}", ManagerExit.Describe(process.ExitCode, Ports));
-        }
+        try { return sender is Process process ? process.ExitCode : null; }
+        catch (InvalidOperationException) { return null; }
+    }
 
-        catch (InvalidOperationException)
-        {
+    private void LogExit(int? exitCode)
+    {
+        if (exitCode is not int code)
             logger.LogWarning("The Match Server Manager Exited, And Its Exit Code Could Not Be Read");
-        }
+
+        else if (ManagerExit.IsZero(code))
+            logger.LogInformation("The Match Server Manager Exited With Code 0 And Is Launched Again");
+
+        else
+            logger.LogWarning("{ManagerExit}", ManagerExit.Describe(code, Ports));
     }
 
     /// <summary>
@@ -658,4 +668,6 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
 
         logger.LogInformation("Runtime Artefacts Directory: {Directory}", artefacts.ArtefactsDirectory);
     }
+
+    private sealed record KeptManagerEnd(DateTime EndedAtUTC, int? ExitCode);
 }

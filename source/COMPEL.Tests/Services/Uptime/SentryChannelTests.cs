@@ -18,7 +18,7 @@ public sealed class SentryChannelTests
 
         Environment.SetEnvironmentVariable(SentryChannel.EnvironmentVariable, service.GetClientHandleAsString());
 
-        using SentryChannel channel = SentryChannel.OpenFromEnvironment() ?? throw new InvalidOperationException("The Channel Was Not Opened");
+        using SentryChannel channel = OpenChannel(service);
 
         channel.ReportInstallation(ManagerExecutablePath);
         channel.ReportManager(Manager);
@@ -46,7 +46,7 @@ public sealed class SentryChannelTests
 
         Environment.SetEnvironmentVariable(SentryChannel.EnvironmentVariable, service.GetClientHandleAsString());
 
-        using SentryChannel channel = SentryChannel.OpenFromEnvironment() ?? throw new InvalidOperationException("The Channel Was Not Opened");
+        using SentryChannel channel = OpenChannel(service);
 
         await service.DisposeAsync();
 
@@ -70,7 +70,7 @@ public sealed class SentryChannelTests
 
         bool inheritableBeforeOpening = IsInheritable(handle);
 
-        using SentryChannel channel = SentryChannel.OpenFromEnvironment() ?? throw new InvalidOperationException("The Channel Was Not Opened");
+        using SentryChannel channel = OpenChannel(service);
 
         using (Assert.Multiple())
         {
@@ -90,6 +90,16 @@ public sealed class SentryChannelTests
 
     [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
     private static extern int ControlFile(int descriptor, int command, int argument);
+
+    // The Channel Owns The Client End Once It Has Opened It, So The Pipe Gives It Up, Or Its Disposal Would Close A Handle The Channel Closes Too
+    private static SentryChannel OpenChannel(AnonymousPipeServerStream service)
+    {
+        SentryChannel channel = SentryChannel.OpenFromEnvironment() ?? throw new InvalidOperationException("The Channel Was Not Opened");
+
+        service.ClientSafePipeHandle.SetHandleAsInvalid();
+
+        return channel;
+    }
 
     // Reads The Flag By Which Each System Decides Whether A Process Started Afterwards Gets A Copy Of The Handle
     private static bool IsInheritable(string handle)

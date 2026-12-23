@@ -130,7 +130,7 @@ WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
 builder.WebHost.UseUrls($"http://0.0.0.0:{configuration.ManagementInterfacePort.Value}");
 
-// Options: The Host-Facing Settings Come From "COMPEL.json" (Validated At Startup); The Infrastructure Settings Use Built-In Defaults
+// Options: The Host-Facing Settings Come From "COMPEL.json", And The Processors From COMPEL's Processor Affinity (Validated At Startup); The Infrastructure Settings Use Built-In Defaults
 builder.Services.AddSingleton<IValidateOptions<MatchServerManagerOptions>, MatchServerManagerOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<CDNOptions>, CDNOptionsValidator>();
 
@@ -147,6 +147,20 @@ builder.Services.AddOptions<MatchServerManagerOptions>().Configure(options =>
     options.UseProxy             = configuration.UseProxy.Value;
     options.PortRangeOffset      = configuration.PortRangeOffset.Value;
     options.RuntimeArtefactsPath = configuration.RuntimeArtefactsPath.Value;
+
+    // On Windows The Match Server Manager Uses One Processor Group, Which COMPEL's Affinity Mask Describes; On Linux It Uses Every Processor The Kernel Lets COMPEL Use, Which That Mask Holds Only Up To The 64th, So The Kernel Is Asked Directly
+    if (OperatingSystem.IsWindows())
+    {
+        using Process process = Process.GetCurrentProcess();
+
+        options.Processors = ManagerArguments.AllowedProcessors(BitConverter.GetBytes((long) process.ProcessorAffinity));
+    }
+
+    else if (OperatingSystem.IsLinux())
+        options.Processors = ManagerArguments.AllowedProcessorsOnLinux();
+
+    else
+        throw new PlatformNotSupportedException("COMPEL Hosts Match Servers On Windows And Linux Only");
 }).ValidateOnStart();
 
 builder.Services.AddOptions<ManagementInterfaceOptions>().Configure(options => options.AuthenticationToken = configuration.ManagementInterfaceAuthenticationToken.Value);

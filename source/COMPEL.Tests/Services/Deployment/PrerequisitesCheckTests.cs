@@ -119,7 +119,7 @@ public sealed class PrerequisitesCheckTests
         {
             string path = Path.Combine(directory, PrerequisitesCheck.FileName);
 
-            File.WriteAllText(path, "#!/bin/sh\nexit 0\n");
+            StandInPrograms.Write(path, "#!/bin/sh\nexit 0\n");
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
 
             PrerequisitesCheckResult result = await PrerequisitesCheck.Run(directory);
