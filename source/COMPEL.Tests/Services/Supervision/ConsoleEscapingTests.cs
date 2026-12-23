@@ -16,10 +16,4 @@ public sealed class ConsoleEscapingTests
     {
         await Assert.That(ConsoleEscaping.Escape("Abc123Ünï名😀")).IsEqualTo("Abc123Ünï名😀");
     }
-
-    [Test]
-    public async Task The_Command_Limit_Is_The_Console_Maximum()
-    {
-        await Assert.That(ConsoleEscaping.CommandLimit).IsEqualTo(2048);
-    }
 }

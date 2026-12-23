@@ -131,16 +131,13 @@ public sealed class MatchServerManagerOptionsValidatorTests
         return options;
     }
 
+    // The Lengths Are The Game's Own And Are Written Out Here, So That A Wrong Limit In COMPEL Fails One Of The Two
     [Test]
-    public async Task A_Payload_One_Character_Below_The_Console_Limit_Is_Accepted()
+    [Arguments(2047, true)]
+    [Arguments(2048, false)]
+    public async Task The_Longest_Command_The_Console_Takes_Is_The_Longest_Accepted(int payloadLength, bool accepted)
     {
-        await Assert.That(Validate(OptionsWithPayloadLength(ConsoleEscaping.CommandLimit - 1)).Succeeded).IsTrue();
-    }
-
-    [Test]
-    public async Task A_Payload_Exactly_At_The_Console_Limit_Is_Refused()
-    {
-        await Assert.That(Validate(OptionsWithPayloadLength(ConsoleEscaping.CommandLimit)).Failed).IsTrue();
+        await Assert.That(Validate(OptionsWithPayloadLength(payloadLength)).Succeeded).IsEqualTo(accepted);
     }
 
     [Test]
