@@ -67,8 +67,18 @@ public static class MasterServerProbe
     /// </summary>
     public static bool AsksForHTTPS(Uri requested, Uri target)
         => requested.Scheme == Uri.UriSchemeHttp && target.Scheme == Uri.UriSchemeHttps
-            && requested.IdnHost.Equals(target.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && ASCIIHost(target) is string targetHost && targetHost.Equals(ASCIIHost(requested), StringComparison.OrdinalIgnoreCase)
             && (requested.IsDefaultPort ? target.IsDefaultPort : requested.Port == target.Port);
+
+    /// <summary>
+    ///     The host of the address in its ASCII form, in which an international name has one spelling only, or <see langword="null"/> when it has no such form.
+    /// </summary>
+    private static string? ASCIIHost(Uri address)
+    {
+        // An Address Can Hold A Name Which Turns Out To Be Malformed Only Here
+        try { return address.IdnHost; }
+        catch (UriFormatException) { return null; }
+    }
 
     /// <summary>
     ///     The wait after the given failed attempt, counted from zero: the first wait doubled once per attempt, and never longer than the longest wait.

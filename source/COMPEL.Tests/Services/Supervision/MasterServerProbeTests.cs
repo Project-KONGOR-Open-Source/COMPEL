@@ -73,6 +73,7 @@ public sealed class MasterServerProbeTests
     [Arguments("http://example.com/health", "https://EXAMPLE.com:443/", true)]
     [Arguments("http://Example.com:5555/health", "https://example.com:5555/health", true)]
     [Arguments("http://example.com:443/health", "https://example.com/health", true)]
+    [Arguments("http://b\u00fccher.example/health", "https://xn--bcher-kva.example/health", true)]
     [Arguments("http://example.com/health", "https://www.example.com/health", false)]
     [Arguments("http://example.com/health", "https://example.com:8443/health", false)]
     [Arguments("http://example.com/health", "https://example.com:80/health", false)]
@@ -156,7 +157,7 @@ public sealed class MasterServerProbeTests
     {
         // Closing The Connection With The Request Unread Would Reset It Before The Answer Arrives
         await stream.ReadAtLeastAsync(new byte[4096], 1);
-        await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {(int) statusCode} {statusCode}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"));
+        await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 {(int) statusCode} {statusCode}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"));
     };
 
     [Test]
@@ -189,6 +190,18 @@ public sealed class MasterServerProbeTests
             await Assert.That(result).IsEqualTo((false, $@"HTTP Status 307 And A Redirect To ""{place}""", null));
             await Assert.That(target.Pending()).IsFalse();
         }
+    }
+
+    // These Names Pass As Part Of An Address, But Have No ASCII Form; The First Has None Only With Globalisation Data, And The Last Only Without Them, Which Is How COMPEL Runs
+    [Test]
+    [Arguments("\u00fc-.example")]
+    [Arguments("xn--\u00fc.example")]
+    [Arguments("\u05d0\u05d11.example")]
+    public async Task A_Redirect_To_A_Host_Without_An_ASCII_Form_Gives_No_Advice(string host)
+    {
+        (bool IsReachable, string? Answer, string? Advice) result = await CheckListener("http", PlainAnswer(HttpStatusCode.Found, $"Location: https://{host}/?token=secret\r\n"));
+
+        await Assert.That(result).IsEqualTo((false, $@"HTTP Status 302 And A Redirect To ""https://{host}""", null));
     }
 
     [Test]
@@ -384,6 +397,27 @@ public sealed class MasterServerProbeTests
             @"The Master Server At ""http://example.com/health"" Is Not Reachable Yet, Since It Answered With HTTP Status 308 And A Redirect To ""https://login.example.net""; Trying Again In 1 Second(s)",
             WaitExplanationAfterAnAnswer
         }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_Redirect_To_A_Host_Without_An_ASCII_Form_Is_Waited_Out()
+    {
+        QueueHandler handler = new (new ([_ => RedirectTo("https://xn--\u00fc.example/?token=secret"), Answer(HttpStatusCode.OK)]));
+        List<string> lines = [];
+
+        using HttpClient client = new (handler);
+
+        bool reachable = await MasterServerProbe.WaitUntilReachable(client, "example.com", (_, _) => Task.CompletedTask, lines.Add, CancellationToken.None);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reachable).IsTrue();
+            await Assert.That(lines).IsEquivalentTo(new[]
+            {
+                "The Master Server At \"http://example.com/health\" Is Not Reachable Yet, Since It Answered With HTTP Status 308 And A Redirect To \"https://xn--\u00fc.example\"; Trying Again In 1 Second(s)",
+                WaitExplanationAfterAnAnswer
+            }, CollectionOrdering.Matching);
+        }
     }
 
     [Test]
