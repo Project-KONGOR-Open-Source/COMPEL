@@ -148,12 +148,12 @@ builder.Services.AddOptions<MatchServerManagerOptions>().Configure(options =>
     options.PortRangeOffset      = configuration.PortRangeOffset.Value;
     options.RuntimeArtefactsPath = configuration.RuntimeArtefactsPath.Value;
 
-    // On Windows The Match Server Manager Uses One Processor Group, Which COMPEL's Affinity Mask Describes; On Linux It Uses Every Processor COMPEL May Use, Which Only The Kernel's Own List Holds In Full
+    // On Windows The Match Server Manager Uses One Processor Group, Which COMPEL's Affinity Mask Describes; On Linux It Uses Every Processor The Kernel Lets COMPEL Use, Which That Mask Holds Only Up To The 64th, So The Kernel Is Asked Directly
     if (OperatingSystem.IsWindows())
     {
         using Process process = Process.GetCurrentProcess();
 
-        options.Processors = ManagerArguments.AllowedProcessors(process.ProcessorAffinity);
+        options.Processors = ManagerArguments.AllowedProcessors(BitConverter.GetBytes((long) process.ProcessorAffinity));
     }
 
     else if (OperatingSystem.IsLinux())

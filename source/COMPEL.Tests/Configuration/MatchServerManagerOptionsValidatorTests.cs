@@ -190,7 +190,7 @@ public sealed class MatchServerManagerOptionsValidatorTests
     public async Task More_Instances_Than_The_Processors_COMPEL_May_Use_Are_Refused()
     {
         MatchServerManagerOptions options = ValidOptions();
-        options.Processors = ManagerArguments.AllowedProcessors(0xF0);
+        options.Processors = ManagerArguments.AllowedProcessors([0xF0]);
         options.Instances = 5;
 
         ValidateOptionsResult result = Validate(options);
@@ -206,7 +206,7 @@ public sealed class MatchServerManagerOptionsValidatorTests
     public async Task As_Many_Instances_As_The_Processors_COMPEL_May_Use_Are_Accepted()
     {
         MatchServerManagerOptions options = ValidOptions();
-        options.Processors = ManagerArguments.AllowedProcessors(0xF0);
+        options.Processors = ManagerArguments.AllowedProcessors([0xF0]);
         options.Instances = 4;
 
         await Assert.That(Validate(options).Succeeded).IsTrue();
@@ -216,7 +216,7 @@ public sealed class MatchServerManagerOptionsValidatorTests
     public async Task One_Instance_Is_Refused_When_COMPEL_May_Use_No_Processor()
     {
         MatchServerManagerOptions options = ValidOptions();
-        options.Processors = ManagerArguments.AllowedProcessors(0);
+        options.Processors = ManagerArguments.AllowedProcessors([0]);
         options.Instances = 1;
 
         ValidateOptionsResult result = Validate(options);

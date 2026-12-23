@@ -5,29 +5,30 @@ namespace COMPEL.Services.Supervision;
 /// </summary>
 public static class ManagerArguments
 {
+    private const int ProcessorSetLength = 128; // The Size Of The "cpu_set_t" The Match Server Manager Uses, In Bytes
+
+    [DllImport("libc", EntryPoint = "sched_getaffinity", SetLastError = true)]
+    private static extern int GetAffinity(int processID, nuint processorSetLength, byte[] processorSet);
+
     /// <summary>
     ///     The processors a processor affinity mask allows, by index, in ascending order.
+    ///     Each byte of the mask holds eight processors, with the first processor in the lowest bit of the first byte.
     /// </summary>
-    public static IReadOnlyList<int> AllowedProcessors(long affinityMask)
-        => [.. Enumerable.Range(0, sizeof(long) * 8).Where(processor => ((affinityMask >> processor) & 1) is 1)];
+    public static IReadOnlyList<int> AllowedProcessors(byte[] affinityMask)
+        => [.. Enumerable.Range(0, affinityMask.Length * 8).Where(processor => ((affinityMask[processor / 8] >> (processor % 8)) & 1) is 1)];
 
     /// <summary>
-    ///     The processors a processor list allows, by index, in ascending order.
-    ///     The list is the kernel's: single processors and ranges of them, such as "0-3", separated by commas.
-    /// </summary>
-    public static IReadOnlyList<int> AllowedProcessors(string processorList)
-        => [.. processorList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).SelectMany(ListedProcessors).Distinct().Order()];
-
-    /// <summary>
-    ///     The processors the kernel lets COMPEL use, from the "Cpus_allowed_list" line of "/proc/self/status", which, unlike the processor affinity mask, holds those above the 64th too.
+    ///     The processors the kernel lets COMPEL use, from the system call the match server manager makes, so both always name the same processors.
+    ///     Unlike <see cref="Process.ProcessorAffinity"/>, it holds those above the 64th too, and unlike "/proc/self/status", it leaves out those that are not online.
     /// </summary>
     public static IReadOnlyList<int> AllowedProcessorsOnLinux()
     {
-        const string AllowedListName = "Cpus_allowed_list:";
+        byte[] processorSet = new byte[ProcessorSetLength];
 
-        string line = File.ReadLines("/proc/self/status").FirstOrDefault(statusLine => statusLine.StartsWith(AllowedListName, StringComparison.Ordinal)) ?? throw new InvalidOperationException(@"The Kernel Does Not List The Processors COMPEL May Use In ""/proc/self/status""");
+        if (GetAffinity(0, ProcessorSetLength, processorSet) != 0)
+            throw new InvalidOperationException($"Cannot Read The Processors COMPEL May Use ({new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()).Message})");
 
-        return AllowedProcessors(line[AllowedListName.Length..]);
+        return AllowedProcessors(processorSet);
     }
 
     /// <summary>
@@ -111,16 +112,5 @@ public static class ManagerArguments
             // Opens The Match Server Manager's Local Control Socket, Which Lets An Operator Reach The Console
             "-controlplane"
         ];
-    }
-
-    // An Entry Is A Single Processor, Or A Range Of Them From The First To The Last
-    private static IEnumerable<int> ListedProcessors(string entry)
-    {
-        string[] bounds = entry.Split('-');
-
-        int first = int.Parse(bounds[0], NumberStyles.None, CultureInfo.InvariantCulture);
-        int last = int.Parse(bounds[^1], NumberStyles.None, CultureInfo.InvariantCulture);
-
-        return Enumerable.Range(first, last - first + 1);
     }
 }

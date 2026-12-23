@@ -158,45 +158,34 @@ public sealed class ManagerArgumentsTests
     }
 
     [Test]
-    [Arguments(0xF0L, "4,5,6,7")]
-    [Arguments(0b1011L, "0,1,3")]
-    [Arguments(long.MinValue, "63")]
-    [Arguments(0L, "")]
-    public async Task The_Allowed_Processors_Are_The_Set_Bits_Of_The_Affinity_Mask_In_Order(long affinityMask, string processors)
+    [Arguments(new byte[] { 0x0F }, "0,1,2,3")]
+    [Arguments(new byte[] { 0xF0 }, "4,5,6,7")]
+    [Arguments(new byte[] { 0x0B, 0x81 }, "0,1,3,8,15")]
+    [Arguments(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0x80, 0x01, 0, 0, 0, 0, 0, 0, 0x80 }, "63,64,127")]
+    [Arguments(new byte[] { 0, 0 }, "")]
+    public async Task The_Allowed_Processors_Are_The_Set_Bits_Of_The_Affinity_Mask_In_Order(byte[] affinityMask, string processors)
     {
         await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(affinityMask))).IsEqualTo(processors);
-    }
-
-    // The Kernel Separates The List From Its Name With A Tab, Which The Last Case Keeps
-    [Test]
-    [Arguments("0-3", "0,1,2,3")]
-    [Arguments("5", "5")]
-    [Arguments("0-1,4,6-7", "0,1,4,6,7")]
-    [Arguments("62-65,127", "62,63,64,65,127")]
-    [Arguments("\t0-2,8", "0,1,2,8")]
-    public async Task The_Allowed_Processors_Are_Those_Of_The_Kernels_List_In_Order(string processorList, string processors)
-    {
-        await Assert.That(string.Join(',', ManagerArguments.AllowedProcessors(processorList))).IsEqualTo(processors);
     }
 
     [Test]
     [ExcludeOn(OS.Windows)]
     [SupportedOSPlatform("linux")]
-    public async Task The_Kernels_List_Agrees_With_The_Affinity_Mask_Below_The_65th_Processor()
+    public async Task The_Kernels_Answer_Agrees_With_The_Process_Affinity_Below_The_65th_Processor()
     {
         using Process process = Process.GetCurrentProcess();
 
-        IReadOnlyList<int> fromMask = ManagerArguments.AllowedProcessors(process.ProcessorAffinity);
-        IReadOnlyList<int> fromList = ManagerArguments.AllowedProcessorsOnLinux();
+        IReadOnlyList<int> fromProcess = ManagerArguments.AllowedProcessors(BitConverter.GetBytes((long) process.ProcessorAffinity));
+        IReadOnlyList<int> fromKernel = ManagerArguments.AllowedProcessorsOnLinux();
 
-        await Assert.That(string.Join(',', fromList.Where(processor => processor < 64))).IsEqualTo(string.Join(',', fromMask));
+        await Assert.That(string.Join(',', fromKernel.Where(processor => processor < 64))).IsEqualTo(string.Join(',', fromProcess));
     }
 
     [Test]
     public async Task Match_Servers_Start_Only_On_The_Allowed_Processors()
     {
         MatchServerManagerOptions options = SampleOptions();
-        options.Processors = ManagerArguments.AllowedProcessors(0xF0);
+        options.Processors = ManagerArguments.AllowedProcessors([0xF0]);
 
         string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
 
