@@ -1,7 +1,7 @@
 namespace COMPEL.Services.Supervision;
 
 /// <summary>
-///     Checks that the master server answers, the way the launcher probes it: a HEAD request to its health endpoint, over HTTPS or plain HTTP as the "MasterServer" setting says, which is how the match server manager talks to it.
+///     Checks that the master server answers, the way the launcher probes it: a HEAD request to its health endpoint, over HTTPS or plain HTTP as the "MasterServer" setting says and without following a redirect, which is how the match server manager talks to it.
 /// </summary>
 public static class MasterServerProbe
 {
@@ -22,27 +22,40 @@ public static class MasterServerProbe
         => new ($"{(MasterServerAddress.UsesHTTPS(masterServer) ? "https" : "http")}://{MasterServerAddress.HostAndPort(masterServer)}/health");
 
     /// <summary>
-    ///     Returns <see langword="true"/> when the master server answers a HEAD request to its health address with a success status, and <see langword="false"/> otherwise, including when it cannot be reached in time.
-    ///     When the attempt failed because no secure connection could be made, the reason, which the innermost exception gives, is reported as well.
+    ///     The client that <see cref="Check"/> is meant for, which follows no redirect: the match server manager follows none either, so a master server reached only through one is of no use to it.
     /// </summary>
-    public static async Task<bool> IsReachable(HttpClient client, string masterServer, Action<string> reportSecureConnectionFailure, CancellationToken cancellationToken)
+    public static HttpClient CreateClient() => new (new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
+
+    /// <summary>
+    ///     Sends the master server one HEAD request, to its health address. Only a success status makes it reachable.
+    ///     The status is <see langword="null"/> when no answer came in time, and the advice is <see langword="null"/> unless the failure is one that waiting does not cure.
+    /// </summary>
+    public static async Task<(bool IsReachable, HttpStatusCode? StatusCode, string? Advice)> Check(HttpClient client, string masterServer, CancellationToken cancellationToken)
     {
         try
         {
             using HttpRequestMessage request = new (HttpMethod.Head, HealthAddress(masterServer));
             using HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-            return response.IsSuccessStatusCode;
+            string? advice = MasterServerAddress.UsesHTTPS(masterServer) is false && LeadsToHTTPS(response)
+                ? @"The Master Server Asks For HTTPS; Put ""https://"" In Front Of The Address In ""MasterServer"", Then Start COMPEL Again"
+                : null;
+
+            return (response.IsSuccessStatusCode, response.StatusCode, advice);
         }
 
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
-            if (exception is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
-                reportSecureConnectionFailure(exception.GetBaseException().Message);
+            string? advice = exception is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }
+                ? $@"No Secure Connection To The Master Server Could Be Made; If Its Certificate Was Refused, It Must Be Valid, Come From A Public Authority, And Name The Address In ""MasterServer""; The Reason Is: {exception.GetBaseException().Message}"
+                : null;
 
-            return false;
+            return (false, null, advice);
         }
     }
+
+    private static bool LeadsToHTTPS(HttpResponseMessage response)
+        => (int) response.StatusCode is >= 300 and < 400 && response.Headers.Location is { IsAbsoluteUri: true } location && location.Scheme == Uri.UriSchemeHttps;
 
     /// <summary>
     ///     The wait after the given failed attempt, counted from zero: the first wait doubled once per attempt, and never longer than the longest wait.
@@ -60,34 +73,38 @@ public static class MasterServerProbe
     /// <summary>
     ///     Waits until the master server answers, with no overall limit, and returns <see langword="true"/> then.
     ///     Returns <see langword="false"/>, without throwing, once the cancellation token is cancelled, whether during a request or during a wait.
-    ///     The reason why no secure connection could be made is reported at the first attempt that fails this way, and again only when it changes, since waiting does not cure it.
+    ///     Each failed attempt logs that COMPEL waits, and the advice for a failure that waiting does not cure comes first, at the first attempt that gives it and again only when it changes.
     /// </summary>
-    public static async Task<bool> WaitUntilReachable(HttpClient client, string masterServer, Func<TimeSpan, CancellationToken, Task> delay, Action<int, TimeSpan> reportWait, Action<string> reportSecureConnectionFailure, CancellationToken cancellationToken)
+    public static async Task<bool> WaitUntilReachable(HttpClient client, string masterServer, Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken cancellationToken)
     {
-        string? reportedReason = null;
-
-        void ReportChangedReason(string reason)
-        {
-            if (reason == reportedReason)
-                return;
-
-            reportedReason = reason;
-
-            reportSecureConnectionFailure(reason);
-        }
+        string? loggedAdvice = null;
 
         for (int attempt = 0; ; attempt++)
         {
-            if (await IsReachable(client, masterServer, ReportChangedReason, cancellationToken).ConfigureAwait(false))
+            (bool isReachable, HttpStatusCode? statusCode, string? advice) = await Check(client, masterServer, cancellationToken).ConfigureAwait(false);
+
+            if (isReachable)
                 return true;
 
             // A Cancelled Request Is Reported As Unreachable, So The Token Is Checked Before Waiting Again
             if (cancellationToken.IsCancellationRequested)
                 return false;
 
+            if (advice is not null && advice != loggedAdvice)
+            {
+                log(advice);
+
+                loggedAdvice = advice;
+            }
+
             TimeSpan retryDelay = RetryDelay(attempt);
 
-            reportWait(attempt, retryDelay);
+            string status = statusCode is null ? string.Empty : $", Since It Answered With HTTP Status {(int) statusCode}";
+
+            log($@"The Master Server At ""{HealthAddress(masterServer)}"" Is Not Reachable Yet{status}; Trying Again In {retryDelay.TotalSeconds} Second(s)");
+
+            if (attempt is 0)
+                log(@"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
 
             try
             {
