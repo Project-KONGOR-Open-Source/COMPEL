@@ -32,11 +32,11 @@ public static class ManagerArguments
     }
 
     /// <summary>
-    ///     Builds the argument vector for launching the match server manager: "-manager", "-noconfig", "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager", "-config", "\"directory\"", "-execute", "\"Set ...;Set ...\"", "-masterserver", "host:port", "-ascensionserver", "host:port", "-survivors", "process,process,…" (only when there are survivors), "-controlplane".
+    ///     Builds the argument vector for launching the match server manager: "-manager", "-noconfig", "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager", "-config", "\"directory\"", "-execute", "\"Set ...;Set ...\"", "-masterserver", "host:port", "-ascensionserver", "host:port", "-https" (only when the master server is reached over HTTPS), "-survivors", "process,process,…" (only when there are survivors), "-controlplane".
     ///     Every value in the "-execute" payload is escaped with <see cref="ConsoleEscaping.Escape"/>, so any character a value holds reaches the match server manager as written.
     ///     The "-execute" payload carries its own literal double quotes because Heroes Of Newerth re-tokenises its command line and requires them; the caller passes the vector verbatim (via <see cref="ProcessStartInfo.ArgumentList"/> on Linux, or joined into <see cref="ProcessStartInfo.Arguments"/> on Windows) so those quotes survive to the process on both platforms.
     /// </summary>
-    public static string[] Build(MatchServerManagerOptions options, PortPlan ports, string serverAddress, string masterServerHostAndPort, string artefactsDirectory, IReadOnlyList<int> survivors)
+    public static string[] Build(MatchServerManagerOptions options, PortPlan ports, string serverAddress, string masterServerHostAndPort, bool useHTTPS, string artefactsDirectory, IReadOnlyList<int> survivors)
     {
         // The Order Of These Settings Is Immaterial: Each "Set" Command Is Applied Independently By The Match Server Manager
         Dictionary<string, string> settings = new ()
@@ -105,6 +105,9 @@ public static class ManagerArguments
 
             // The Match Server Manager Passes The Ascension Server Address On To Its Match Servers, Which Make A Call There For Each New Match; This Address Needs To Be Routed To The Project KONGOR Master Server To Avoid A Time Out At Match Start Time, Since The Call Would Otherwise Be Made To A Dead Host
             "-ascensionserver", masterServerHostAndPort,
+
+            // The Addresses Themselves Carry No Scheme; This Switch Makes Every Request To Them Go Over HTTPS, And The Match Server Manager Passes It On To Its Match Servers
+            .. useHTTPS ? ["-https"] : Array.Empty<string>(),
 
             // The Match Server Manager Takes Back Those Of These Processes That Are Its Match Servers, So Their Matches Play On; Without Any, The Switch Is Left Out
             .. survivors.Count is 0 ? Array.Empty<string>() : ["-survivors", string.Join(',', survivors)],

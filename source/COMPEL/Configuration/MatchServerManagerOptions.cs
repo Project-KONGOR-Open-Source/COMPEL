@@ -32,9 +32,10 @@ public sealed class MatchServerManagerOptions
     public string Gateway { get; set; } = "kongor.net";
 
     /// <summary>
-    ///     Where COMPEL and its match server manager find the master server: a host name or an IP address with an optional port, without a scheme or a path.
+    ///     Where COMPEL and its match server manager find the master server: a host name or an IP address with an optional port, without a path.
+    ///     With "https://" in front of it, they reach the master server over HTTPS; with "http://" or nothing in front of it, they use plain HTTP.
     /// </summary>
-    public string MasterServer { get; set; } = "api.kongor.net";
+    public string MasterServer { get; set; } = "https://api.kongor.net";
 
     /// <summary>
     ///     The server region. In order for the server to be TMM-compatible, only the values "USW", "USE", "EU", "AU", "BR", "RU", "SEA", and "NEWERTH" are valid.

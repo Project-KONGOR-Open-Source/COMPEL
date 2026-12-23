@@ -68,7 +68,12 @@ public sealed class AddressResolver
     /// <summary>
     ///     The master server host and port passed to the match server manager via the "-masterserver" and "-ascensionserver" arguments.
     /// </summary>
-    public string MasterServerHostAndPort => manager.MasterServer;
+    public string MasterServerHostAndPort => MasterServerAddress.HostAndPort(manager.MasterServer);
+
+    /// <summary>
+    ///     Whether the match server manager reaches the master server over HTTPS, which the "-https" argument tells it.
+    /// </summary>
+    public bool MasterServerUsesHTTPS => MasterServerAddress.UsesHTTPS(manager.MasterServer);
 
     private async Task<string> DetectPublicIPAddress(CancellationToken cancellationToken)
     {

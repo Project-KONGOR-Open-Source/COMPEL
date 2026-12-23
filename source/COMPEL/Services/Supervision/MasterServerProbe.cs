@@ -1,7 +1,7 @@
 namespace COMPEL.Services.Supervision;
 
 /// <summary>
-///     Checks that the master server answers, the way the launcher probes it: a HEAD request to its health endpoint over plain HTTP, which is how the match server manager talks to it.
+///     Checks that the master server answers, the way the launcher probes it: a HEAD request to its health endpoint, over HTTPS or plain HTTP as the "MasterServer" setting says, which is how the match server manager talks to it.
 /// </summary>
 public static class MasterServerProbe
 {
@@ -16,9 +16,10 @@ public static class MasterServerProbe
     public static readonly TimeSpan LongestRetryDelay = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    ///     The health address of the given master server, which is a host name or an IP address with an optional port.
+    ///     The health address of the given master server, which is a host name or an IP address with an optional scheme and an optional port.
     /// </summary>
-    public static Uri HealthAddress(string masterServer) => new ($"http://{masterServer}/health");
+    public static Uri HealthAddress(string masterServer)
+        => new ($"{(MasterServerAddress.UsesHTTPS(masterServer) ? "https" : "http")}://{MasterServerAddress.HostAndPort(masterServer)}/health");
 
     /// <summary>
     ///     Returns <see langword="true"/> when the master server answers a HEAD request to its health address with a success status, and <see langword="false"/> otherwise, including when it cannot be reached in time.

@@ -54,8 +54,8 @@ public sealed partial class MatchServerManagerOptionsValidator : IValidateOption
         if (string.IsNullOrWhiteSpace(options.MasterServer))
             failures.Add(@"""MasterServer"" Must Be Provided");
 
-        else if (IsHostWithOptionalPort(options.MasterServer) is false)
-            failures.Add($@"""MasterServer"" ""{options.MasterServer}"" Is Not Valid; Use A Host Name Or An IP Address With An Optional Port From 1 To 65535, Without A Scheme Or A Path");
+        else if (IsHostWithOptionalPort(MasterServerAddress.HostAndPort(options.MasterServer)) is false)
+            failures.Add($@"""MasterServer"" ""{options.MasterServer}"" Is Not Valid; Use A Host Name Or An IP Address With An Optional Port From 1 To 65535, Without A Path; ""https://"" In Front Of It Means HTTPS, Which Needs A Certificate From A Public Authority, And ""http://"" Or Nothing Means Plain HTTP");
 
         if (string.IsNullOrWhiteSpace(options.Location))
             failures.Add(@"""Location"" Must Be Provided");
@@ -94,7 +94,7 @@ public sealed partial class MatchServerManagerOptionsValidator : IValidateOption
         // This Runs Last, Because Building The Arguments Needs Options That Passed Every Other Check
         if (failures.Count is 0)
         {
-            string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "255.255.255.255", options.MasterServer, new ArtefactsLocator(Options.Create(options)).ArtefactsDirectory, []);
+            string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "255.255.255.255", MasterServerAddress.HostAndPort(options.MasterServer), MasterServerAddress.UsesHTTPS(options.MasterServer), new ArtefactsLocator(Options.Create(options)).ArtefactsDirectory, []);
 
             // The Console Reads The Payload Without Its Surrounding Quotes
             int commandLength = arguments[Array.IndexOf(arguments, "-execute") + 1].Length - 2;

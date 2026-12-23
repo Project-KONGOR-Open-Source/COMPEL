@@ -49,6 +49,22 @@ public sealed class AddressResolverTests
     {
         AddressResolver resolver = new (Options.Create(new MatchServerManagerOptions { Gateway = gateway, MasterServer = masterServer }), NullLogger<AddressResolver>.Instance);
 
-        await Assert.That(resolver.MasterServerHostAndPort).IsEqualTo(masterServer);
+        using (Assert.Multiple())
+        {
+            await Assert.That(resolver.MasterServerHostAndPort).IsEqualTo(masterServer);
+            await Assert.That(resolver.MasterServerUsesHTTPS).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task A_Master_Server_With_HTTPS_Is_Split_Into_Its_Address_And_Its_Scheme()
+    {
+        AddressResolver resolver = new (Options.Create(new MatchServerManagerOptions { MasterServer = "https://localhost:5558" }), NullLogger<AddressResolver>.Instance);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(resolver.MasterServerHostAndPort).IsEqualTo("localhost:5558");
+            await Assert.That(resolver.MasterServerUsesHTTPS).IsTrue();
+        }
     }
 }

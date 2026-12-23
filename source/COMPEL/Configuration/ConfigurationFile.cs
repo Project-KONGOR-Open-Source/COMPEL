@@ -55,8 +55,8 @@ public sealed class GatewaySetting
 
 public sealed class MasterServerSetting
 {
-    public string Value { get; set; } = "api.kongor.net";
-    public string Description => "Where COMPEL and its match server manager find the master server (NEXUS): a host name or an IP address with an optional port, without a scheme or a path. Use 'api.kongor.net' for the official public master server, or 'localhost:5555' for local development.";
+    public string Value { get; set; } = "https://api.kongor.net";
+    public string Description => "Where COMPEL and its match server manager find the master server (NEXUS): a host name or an IP address with an optional port, without a path. With 'https://' in front of it, they reach the master server over HTTPS, which needs a certificate from a public authority; with 'http://' or nothing in front of it, they use plain HTTP. Use 'https://api.kongor.net' for the official public master server, or 'localhost:5555' for local development.";
 }
 
 public sealed class LocationSetting

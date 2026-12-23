@@ -18,9 +18,14 @@ public sealed class MasterServerProbeTests
     }
 
     [Test]
-    public async Task The_Health_Address_Is_Plain_HTTP()
+    [Arguments("api.kongor.net", "http://api.kongor.net/health")]
+    [Arguments("localhost:5555", "http://localhost:5555/health")]
+    [Arguments("http://localhost:5555", "http://localhost:5555/health")]
+    [Arguments("https://api.kongor.net", "https://api.kongor.net/health")]
+    [Arguments("HTTPS://host:5558", "https://host:5558/health")]
+    public async Task The_Health_Address_Has_The_Scheme_Of_The_Setting(string masterServer, string healthAddress)
     {
-        await Assert.That(MasterServerProbe.HealthAddress("localhost:5555").ToString()).IsEqualTo("http://localhost:5555/health");
+        await Assert.That(MasterServerProbe.HealthAddress(masterServer).ToString()).IsEqualTo(healthAddress);
     }
 
     [Test]
