@@ -28,20 +28,27 @@ public static class MasterServerProbe
 
     /// <summary>
     ///     Sends the master server one HEAD request, to its health address. Only a success status makes it reachable.
-    ///     The status is <see langword="null"/> when no answer came in time, and the advice is <see langword="null"/> unless the failure is one that waiting does not cure.
+    ///     The answer names its status, and where a redirect leads unless the advice covers it; it is <see langword="null"/> when none came in time. The advice is <see langword="null"/> unless the failure is one that waiting does not cure.
     /// </summary>
-    public static async Task<(bool IsReachable, HttpStatusCode? StatusCode, string? Advice)> Check(HttpClient client, string masterServer, CancellationToken cancellationToken)
+    public static async Task<(bool IsReachable, string? Answer, string? Advice)> Check(HttpClient client, string masterServer, CancellationToken cancellationToken)
     {
         try
         {
-            using HttpRequestMessage request = new (HttpMethod.Head, HealthAddress(masterServer));
+            Uri requested = HealthAddress(masterServer);
+
+            using HttpRequestMessage request = new (HttpMethod.Head, requested);
             using HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-            string? advice = MasterServerAddress.UsesHTTPS(masterServer) is false && LeadsToHTTPS(response)
-                ? @"The Master Server Asks For HTTPS; Put ""https://"" In Front Of The Address In ""MasterServer"", Then Start COMPEL Again"
-                : null;
+            string answer = $"HTTP Status {(int) response.StatusCode}";
 
-            return (response.IsSuccessStatusCode, response.StatusCode, advice);
+            if ((int) response.StatusCode is < 300 or >= 400 || response.Headers.Location is null || Uri.TryCreate(requested, response.Headers.Location, out Uri? target) is false)
+                return (response.IsSuccessStatusCode, answer, null);
+
+            if (AsksForHTTPS(requested, target))
+                return (false, answer, @"The Master Server Asks For HTTPS; Put ""https://"" In Front Of The Address In ""MasterServer"", Then Start COMPEL Again");
+
+            // The Rest Of The Target's Address Can Hold A Token Or A Password, So It Is Left Out
+            return (false, $@"{answer} And A Redirect To ""{target.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)}""", null);
         }
 
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
@@ -54,8 +61,14 @@ public static class MasterServerProbe
         }
     }
 
-    private static bool LeadsToHTTPS(HttpResponseMessage response)
-        => (int) response.StatusCode is >= 300 and < 400 && response.Headers.Location is { IsAbsoluteUri: true } location && location.Scheme == Uri.UriSchemeHttps;
+    /// <summary>
+    ///     Whether a redirect from the requested address to the target only turns HTTPS on, so that "https://" in front of the address in the "MasterServer" setting follows it.
+    ///     The host has to stay the same, and so does the port, where the default port of plain HTTP becomes the default port of HTTPS.
+    /// </summary>
+    public static bool AsksForHTTPS(Uri requested, Uri target)
+        => requested.Scheme == Uri.UriSchemeHttp && target.Scheme == Uri.UriSchemeHttps
+            && requested.IdnHost.Equals(target.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && (requested.IsDefaultPort ? target.IsDefaultPort : requested.Port == target.Port);
 
     /// <summary>
     ///     The wait after the given failed attempt, counted from zero: the first wait doubled once per attempt, and never longer than the longest wait.
@@ -81,7 +94,7 @@ public static class MasterServerProbe
 
         for (int attempt = 0; ; attempt++)
         {
-            (bool isReachable, HttpStatusCode? statusCode, string? advice) = await Check(client, masterServer, cancellationToken).ConfigureAwait(false);
+            (bool isReachable, string? answer, string? advice) = await Check(client, masterServer, cancellationToken).ConfigureAwait(false);
 
             if (isReachable)
                 return true;
@@ -99,12 +112,12 @@ public static class MasterServerProbe
 
             TimeSpan retryDelay = RetryDelay(attempt);
 
-            string status = statusCode is null ? string.Empty : $", Since It Answered With HTTP Status {(int) statusCode}";
+            string reason = answer is null ? string.Empty : $", Since It Answered With {answer}";
 
-            log($@"The Master Server At ""{HealthAddress(masterServer)}"" Is Not Reachable Yet{status}; Trying Again In {retryDelay.TotalSeconds} Second(s)");
+            log($@"The Master Server At ""{HealthAddress(masterServer)}"" Is Not Reachable Yet{reason}; Trying Again In {retryDelay.TotalSeconds} Second(s)");
 
             if (attempt is 0)
-                log(@"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
+                log($@"COMPEL Waits Until It Answers{(answer is null ? string.Empty : " With A Success Status")}; Check ""MasterServer"" If It Should Already Be Running");
 
             try
             {

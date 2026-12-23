@@ -9,6 +9,8 @@ public sealed class MasterServerProbeTests
 
     private const string WaitExplanation = @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running";
 
+    private const string WaitExplanationAfterAnAnswer = @"COMPEL Waits Until It Answers With A Success Status; Check ""MasterServer"" If It Should Already Be Running";
+
     private static string SecureConnectionAdvice(string reason)
         => $@"No Secure Connection To The Master Server Could Be Made; If Its Certificate Was Refused, It Must Be Valid, Come From A Public Authority, And Name The Address In ""MasterServer""; The Reason Is: {reason}";
 
@@ -61,28 +63,53 @@ public sealed class MasterServerProbeTests
 
         using (Assert.Multiple())
         {
-            await Assert.That(await MasterServerProbe.Check(unavailable, "localhost:5555", CancellationToken.None)).IsEqualTo((false, HttpStatusCode.ServiceUnavailable, null));
+            await Assert.That(await MasterServerProbe.Check(unavailable, "localhost:5555", CancellationToken.None)).IsEqualTo((false, "HTTP Status 503", null));
             await Assert.That(await MasterServerProbe.Check(throwing, "localhost:5555", CancellationToken.None)).IsEqualTo((false, null, null));
         }
     }
 
     [Test]
-    public async Task A_Redirect_Of_An_HTTPS_Request_Gives_No_Advice()
+    [Arguments("http://example.com/health", "https://example.com/health", true)]
+    [Arguments("http://example.com/health", "https://EXAMPLE.com:443/", true)]
+    [Arguments("http://Example.com:5555/health", "https://example.com:5555/health", true)]
+    [Arguments("http://example.com:443/health", "https://example.com/health", true)]
+    [Arguments("http://example.com/health", "https://www.example.com/health", false)]
+    [Arguments("http://example.com/health", "https://example.com:8443/health", false)]
+    [Arguments("http://example.com/health", "https://example.com:80/health", false)]
+    [Arguments("http://example.com:5555/health", "https://example.com/health", false)]
+    [Arguments("http://example.com/health", "http://example.com/other", false)]
+    [Arguments("https://example.com/health", "https://example.com/other", false)]
+    public async Task The_Master_Server_Asks_For_HTTPS_Only_At_Its_Own_Host_And_Port(string requested, string target, bool asksForHTTPS)
     {
-        using HttpClient client = new (new StubHandler(_ => RedirectTo("https://elsewhere.example.com/")));
-
-        await Assert.That(await MasterServerProbe.Check(client, "https://localhost:5558", CancellationToken.None)).IsEqualTo((false, HttpStatusCode.PermanentRedirect, null));
+        await Assert.That(MasterServerProbe.AsksForHTTPS(new Uri(requested), new Uri(target))).IsEqualTo(asksForHTTPS);
     }
 
     [Test]
-    [Arguments("/health")]
-    [Arguments("//elsewhere.example.com/health")]
-    [Arguments(null)]
-    public async Task A_Redirect_Without_A_Scheme_Gives_No_Advice(string? location)
+    [Arguments("example.com", "https://login.example.net/?token=secret", "https://login.example.net")]
+    [Arguments("example.com", "https://user:secret@login.example.net:8443/secret#secret", "https://login.example.net:8443")]
+    [Arguments("example.com", "https://www.example.com/health", "https://www.example.com")]
+    [Arguments("example.com:5555", "https://example.com/health", "https://example.com")]
+    [Arguments("example.com:5555", "/other?token=secret", "http://example.com:5555")]
+    [Arguments("example.com:5555", "other?token=secret", "http://example.com:5555")]
+    [Arguments("example.com:5555", "//login.example.net/?token=secret", "http://login.example.net")]
+    [Arguments("https://example.com", "https://example.com/other", "https://example.com")]
+    [Arguments("https://example.com", "https://login.example.net/", "https://login.example.net")]
+    [Arguments("https://example.com:5558", "/other?token=secret", "https://example.com:5558")]
+    public async Task Any_Other_Redirect_Gives_No_Advice_And_Names_Only_The_Place_It_Leads_To(string masterServer, string location, string place)
     {
         using HttpClient client = new (new StubHandler(_ => RedirectTo(location)));
 
-        await Assert.That(await MasterServerProbe.Check(client, "localhost:5555", CancellationToken.None)).IsEqualTo((false, HttpStatusCode.PermanentRedirect, null));
+        await Assert.That(await MasterServerProbe.Check(client, masterServer, CancellationToken.None)).IsEqualTo((false, $@"HTTP Status 308 And A Redirect To ""{place}""", null));
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("https://")]
+    public async Task A_Redirect_Without_A_Target_Gives_Its_Status_Only(string? location)
+    {
+        using HttpClient client = new (new StubHandler(_ => RedirectTo(location)));
+
+        await Assert.That(await MasterServerProbe.Check(client, "example.com", CancellationToken.None)).IsEqualTo((false, "HTTP Status 308", null));
     }
 
     private static HttpResponseMessage RedirectTo(string? location)
@@ -96,7 +123,7 @@ public sealed class MasterServerProbeTests
     }
 
     // Answers One Connection On A Port The Operating System Chooses, And Gives What COMPEL's Own Client Finds There
-    private static async Task<(bool IsReachable, HttpStatusCode? StatusCode, string? Advice)> CheckListener(string scheme, Func<NetworkStream, Task> answer)
+    private static async Task<(bool IsReachable, string? Answer, string? Advice)> CheckListener(string scheme, Func<NetworkStream, Task> answer)
     {
         using TcpListener listener = new (IPAddress.Loopback, 0);
 
@@ -115,9 +142,12 @@ public sealed class MasterServerProbeTests
 
         using HttpClient client = MasterServerProbe.CreateClient();
 
-        (bool IsReachable, HttpStatusCode? StatusCode, string? Advice) result = await MasterServerProbe.Check(client, $"{scheme}://{listener.LocalEndpoint}", CancellationToken.None);
+        (bool IsReachable, string? Answer, string? Advice) result = await MasterServerProbe.Check(client, $"{scheme}://{listener.LocalEndpoint}", CancellationToken.None);
 
         await server.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // A Redirect Back To The Listener Would Be A Second Connection
+        await Assert.That(listener.Pending()).IsFalse();
 
         return result;
     }
@@ -130,22 +160,33 @@ public sealed class MasterServerProbeTests
     };
 
     [Test]
-    [Arguments("https", HttpStatusCode.MovedPermanently, HTTPSAdvice)]
-    [Arguments("https", HttpStatusCode.Found, HTTPSAdvice)]
-    [Arguments("https", HttpStatusCode.TemporaryRedirect, HTTPSAdvice)]
-    [Arguments("https", HttpStatusCode.PermanentRedirect, HTTPSAdvice)]
-    [Arguments("http", HttpStatusCode.TemporaryRedirect, null)]
-    public async Task A_Redirect_Is_Not_Followed_And_Gives_Advice_Only_When_It_Leads_To_HTTPS(string targetScheme, HttpStatusCode statusCode, string? advice)
+    [Arguments(HttpStatusCode.MovedPermanently)]
+    [Arguments(HttpStatusCode.Found)]
+    [Arguments(HttpStatusCode.TemporaryRedirect)]
+    [Arguments(HttpStatusCode.PermanentRedirect)]
+    public async Task A_Redirect_To_HTTPS_At_The_Same_Place_Gives_Advice_And_Is_Not_Followed(HttpStatusCode statusCode)
+    {
+        (bool IsReachable, string? Answer, string? Advice) result = await CheckListener("http", stream => PlainAnswer(statusCode, $"Location: https://{stream.Socket.LocalEndPoint}/health?token=secret\r\n")(stream));
+
+        await Assert.That(result).IsEqualTo((false, $"HTTP Status {(int) statusCode}", HTTPSAdvice));
+    }
+
+    [Test]
+    [Arguments("https")]
+    [Arguments("http")]
+    public async Task A_Redirect_To_Another_Port_Gives_No_Advice_And_Is_Not_Followed(string targetScheme)
     {
         using TcpListener target = new (IPAddress.Loopback, 0);
 
         target.Start();
 
-        (bool IsReachable, HttpStatusCode? StatusCode, string? Advice) result = await CheckListener("http", PlainAnswer(statusCode, $"Location: {targetScheme}://{target.LocalEndpoint}/health\r\n"));
+        string place = $"{targetScheme}://{target.LocalEndpoint}";
+
+        (bool IsReachable, string? Answer, string? Advice) result = await CheckListener("http", PlainAnswer(HttpStatusCode.TemporaryRedirect, $"Location: {place}/health?token=secret\r\n"));
 
         using (Assert.Multiple())
         {
-            await Assert.That(result).IsEqualTo((false, statusCode, advice));
+            await Assert.That(result).IsEqualTo((false, $@"HTTP Status 307 And A Redirect To ""{place}""", null));
             await Assert.That(target.Pending()).IsFalse();
         }
     }
@@ -156,7 +197,7 @@ public sealed class MasterServerProbeTests
     [Arguments(HttpStatusCode.ServiceUnavailable, false)]
     public async Task Only_A_Success_Status_Is_Reachable(HttpStatusCode statusCode, bool isReachable)
     {
-        await Assert.That(await CheckListener("http", PlainAnswer(statusCode))).IsEqualTo((isReachable, statusCode, null));
+        await Assert.That(await CheckListener("http", PlainAnswer(statusCode))).IsEqualTo((isReachable, $"HTTP Status {(int) statusCode}", null));
     }
 
     // Windows Takes No Server Certificate Whose Key Is Held Only In Memory, So The Listener Can Use One Only On Linux
@@ -174,7 +215,7 @@ public sealed class MasterServerProbeTests
 
         using X509Certificate2 certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
 
-        (bool IsReachable, HttpStatusCode? StatusCode, string? Advice) result = await CheckListener("https", async stream =>
+        (bool IsReachable, string? Answer, string? Advice) result = await CheckListener("https", async stream =>
         {
             await using SslStream secureStream = new (stream);
 
@@ -276,7 +317,7 @@ public sealed class MasterServerProbeTests
             await Assert.That(lines).IsEquivalentTo(new[]
             {
                 @"The Master Server At ""http://localhost:5555/health"" Is Not Reachable Yet, Since It Answered With HTTP Status 503; Trying Again In 1 Second(s)",
-                WaitExplanation,
+                WaitExplanationAfterAnAnswer,
                 @"The Master Server At ""http://localhost:5555/health"" Is Not Reachable Yet; Trying Again In 2 Second(s)"
             }, CollectionOrdering.Matching);
             await Assert.That(delays).IsEquivalentTo(new[] { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2) }, CollectionOrdering.Matching);
@@ -307,7 +348,7 @@ public sealed class MasterServerProbeTests
     }
 
     [Test]
-    public async Task A_Redirect_To_HTTPS_Is_Explained_Again_Only_After_Another_Reason()
+    public async Task The_Advice_About_HTTPS_Is_Logged_Again_Only_After_Another_Reason()
     {
         static HttpResponseMessage Redirect(CancellationToken cancellationToken) => RedirectTo("https://localhost/health");
 
@@ -324,8 +365,25 @@ public sealed class MasterServerProbeTests
         using (Assert.Multiple())
         {
             await Assert.That(reachable).IsTrue();
-            await Assert.That(lines).IsEquivalentTo(new[] { HTTPSAdvice, Redirected(1), WaitExplanation, Redirected(2), Waiting(4), Redirected(8), SecureConnectionAdvice("Untrusted"), Waiting(16), HTTPSAdvice, Redirected(30) }, CollectionOrdering.Matching);
+            await Assert.That(lines).IsEquivalentTo(new[] { HTTPSAdvice, Redirected(1), WaitExplanationAfterAnAnswer, Redirected(2), Waiting(4), Redirected(8), SecureConnectionAdvice("Untrusted"), Waiting(16), HTTPSAdvice, Redirected(30) }, CollectionOrdering.Matching);
         }
+    }
+
+    [Test]
+    public async Task A_Redirect_Elsewhere_Is_Logged_With_The_Place_It_Leads_To()
+    {
+        QueueHandler handler = new (new ([_ => RedirectTo("https://login.example.net/?token=secret"), Answer(HttpStatusCode.OK)]));
+        List<string> lines = [];
+
+        using HttpClient client = new (handler);
+
+        await MasterServerProbe.WaitUntilReachable(client, "example.com", (_, _) => Task.CompletedTask, lines.Add, CancellationToken.None);
+
+        await Assert.That(lines).IsEquivalentTo(new[]
+        {
+            @"The Master Server At ""http://example.com/health"" Is Not Reachable Yet, Since It Answered With HTTP Status 308 And A Redirect To ""https://login.example.net""; Trying Again In 1 Second(s)",
+            WaitExplanationAfterAnAnswer
+        }, CollectionOrdering.Matching);
     }
 
     [Test]
