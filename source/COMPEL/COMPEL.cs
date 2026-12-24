@@ -224,7 +224,7 @@ try
 
     // COMPEL Waits For The Master Server Before Launching, Since Its Match Servers Cannot Register Or Authenticate Without It
     // This Runs After The Options Validation, Which Guarantees The Setting Forms A Valid Address
-    using HttpClient masterServerClient = new () { Timeout = TimeSpan.FromSeconds(5) };
+    using HttpClient masterServerClient = MasterServerProbe.CreateClient();
 
     // Linux Can Deliver One Signal Twice, With Both Handlers Running At Once, So Whatever A Stop Handler Does Once Is Guarded By A Flag
     // The Wait And The Host Have One Each, So A Handler Of The Wait That Runs Late Cannot Swallow A Stop Of The Host
@@ -252,13 +252,7 @@ try
         PosixSignalRegistration.Create(PosixSignal.SIGHUP, CancelWait)
     ];
 
-    bool masterServerReachable = await MasterServerProbe.WaitUntilReachable(masterServerClient, configuration.MasterServer.Value, Task.Delay, (attempt, delay) =>
-    {
-        logger.Log(LogCategory.Initialise, $@"The Master Server At ""{MasterServerProbe.HealthAddress(configuration.MasterServer.Value)}"" Is Not Reachable Yet; Trying Again In {delay.TotalSeconds} Second(s)");
-
-        if (attempt is 0)
-            logger.Log(LogCategory.Initialise, @"COMPEL Waits Until It Answers; Check ""MasterServer"" If It Should Already Be Running");
-    }, waitCancellation.Token);
+    bool masterServerReachable = await MasterServerProbe.WaitUntilReachable(masterServerClient, configuration.MasterServer.Value, Task.Delay, line => logger.Log(LogCategory.Initialise, line), waitCancellation.Token);
 
     if (masterServerReachable is false || Volatile.Read(ref waitStopRequested) is not 0)
     {

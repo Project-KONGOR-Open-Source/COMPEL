@@ -262,7 +262,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         if (survivors.Count > 0)
             logger.LogInformation("Passing This Installation's Surviving Processes ({Survivors}) To The Match Server Manager", string.Join(", ", survivors));
 
-        string[] arguments = ManagerArguments.Build(options, Ports, address, addressResolver.MasterServerHostAndPort, artefacts.ArtefactsDirectory, survivors);
+        string[] arguments = ManagerArguments.Build(options, Ports, address, addressResolver.MasterServerHostAndPort, addressResolver.MasterServerUsesHTTPS, artefacts.ArtefactsDirectory, survivors);
 
         ProcessStartInfo startInfo = new (executable)
         {
@@ -655,7 +655,7 @@ public sealed class MatchServerManagerSupervisor : BackgroundService
         logger.LogInformation
         (
             "Match Server Manager Configured: {Instances} Instance(s), Server Address {ServerAddress}, Master Server {MasterServer}",
-            options.Instances, ServerAddress, addressResolver.MasterServerHostAndPort
+            options.Instances, ServerAddress, options.MasterServer
         );
 
         logger.LogInformation

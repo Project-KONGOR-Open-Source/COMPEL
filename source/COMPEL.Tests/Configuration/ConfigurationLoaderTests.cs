@@ -36,6 +36,50 @@ public sealed class ConfigurationLoaderTests
     }
 
     [Test]
+    public async Task A_Generated_Default_File_Names_The_Official_Master_Server_With_HTTPS()
+    {
+        string path = TemporaryPath();
+
+        try
+        {
+            ConfigurationLoader.CreateDefault(path);
+
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+
+            await Assert.That(document.RootElement.GetProperty("MasterServer").GetProperty("Value").GetString()).IsEqualTo("https://api.kongor.net");
+        }
+
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
+    public async Task A_Master_Server_Without_A_Scheme_Is_Kept_And_Uses_Plain_HTTP()
+    {
+        string path = TemporaryPath();
+
+        try
+        {
+            File.WriteAllText(path, """{ "MasterServer": { "Value": "api.kongor.net" } }""");
+
+            ConfigurationFile file = ConfigurationLoader.Load(path);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(file.MasterServer.Value).IsEqualTo("api.kongor.net");
+                await Assert.That(MasterServerAddress.UsesHTTPS(file.MasterServer.Value)).IsFalse();
+            }
+        }
+
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
     public async Task The_Management_Interface_Settings_Are_Read_Under_Their_New_Names()
     {
         string path = TemporaryPath();
@@ -145,7 +189,7 @@ public sealed class ConfigurationLoaderTests
             using (Assert.Multiple())
             {
                 await Assert.That(file.MasterServer).IsNotNull();
-                await Assert.That(file.MasterServer.Value).IsEqualTo("api.kongor.net");
+                await Assert.That(file.MasterServer.Value).IsEqualTo("https://api.kongor.net");
             }
         }
 
@@ -244,7 +288,7 @@ public sealed class ConfigurationLoaderTests
 
             ConfigurationFile file = ConfigurationLoader.Load(path);
 
-            await Assert.That(file.MasterServer.Value).IsEqualTo("api.kongor.net");
+            await Assert.That(file.MasterServer.Value).IsEqualTo("https://api.kongor.net");
         }
 
         finally

@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies the parts of the supervisor that need no match server manager: when the supervision ends, what the end sweeps, which processes are passed on to a new match server manager, and when a synchronisation begins.
+///     Verifies the parts of the supervisor that need no match server manager: when the supervision ends, what the end sweeps, which processes are passed on to a new match server manager, when a synchronisation begins, and whether the match server manager is started with HTTPS.
 /// </summary>
 public sealed class MatchServerManagerSupervisorTests
 {
@@ -389,6 +389,44 @@ public sealed class MatchServerManagerSupervisorTests
     }
 
     [Test]
+    [ExcludeOn(OS.Windows)]
+    [UnsupportedOSPlatform("windows")]
+    [Arguments("localhost:5555", "localhost:5555", "-controlplane")]
+    [Arguments("https://localhost:5558", "localhost:5558", "-https -controlplane")]
+    public async Task The_Manager_Is_Started_With_HTTPS_Only_When_The_Master_Server_Uses_It(string masterServer, string hostAndPort, string lastArguments)
+    {
+        string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
+        string installationDirectory = Path.Combine(runtimeDirectory, "installation");
+        string argumentsPath = Path.Combine(installationDirectory, "arguments");
+        RecordingInstallationProcesses installationProcesses = new ();
+
+        try
+        {
+            using MatchServerManagerSupervisor supervisor = Supervisor(installationProcesses, new StoppableLifetime(), Distribution(installationProcesses, installationDirectory), runtimeDirectory, null, masterServer: masterServer);
+
+            // A Stand-In For The Manager, Which Writes Down Its Arguments And Runs Until It Is Ended; The File Is Renamed Once It Is Complete
+            Directory.CreateDirectory(installationDirectory);
+            StandInPrograms.Write(Path.Combine(installationDirectory, HeroesOfNewerthExecutable.FileName), "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments.partial\nmv arguments.partial arguments\nexec sleep infinity\n");
+
+            supervisor.ServerAddress = "127.0.0.1";
+
+            try
+            {
+                supervisor.LaunchProcess(CancellationToken.None);
+
+                for (int attempt = 0; attempt < 100 && File.Exists(argumentsPath) is false; attempt++)
+                    await Task.Delay(TimeSpan.FromMilliseconds(100));
+            }
+
+            finally { await supervisor.EndEverything(); }
+
+            await Assert.That(File.ReadAllText(argumentsPath).ReplaceLineEndings(" ")).EndsWith($" -masterserver {hostAndPort} -ascensionserver {hostAndPort} {lastArguments} ");
+        }
+
+        finally { RemoveDirectory(runtimeDirectory); }
+    }
+
+    [Test]
     public async Task A_Launch_Without_A_Previous_Manager_Keeps_Nothing()
     {
         string runtimeDirectory = Path.Combine(Path.GetTempPath(), "COMPEL-SupervisorTests-" + Guid.NewGuid().ToString("N"));
@@ -445,7 +483,7 @@ public sealed class MatchServerManagerSupervisorTests
     private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution)
         => Supervisor(installationProcesses, applicationLifetime, distribution, "DEFAULT", null);
 
-    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution, string runtimeArtefactsPath, PreviousManager? previousManager, ILogger<MatchServerManagerSupervisor>? logger = null)
+    private static MatchServerManagerSupervisor Supervisor(IInstallationProcesses installationProcesses, IHostApplicationLifetime applicationLifetime, DistributionSynchronisationService distribution, string runtimeArtefactsPath, PreviousManager? previousManager, ILogger<MatchServerManagerSupervisor>? logger = null, string masterServer = "localhost:5555")
     {
         MatchServerManagerOptions options = new ()
         {
@@ -454,6 +492,7 @@ public sealed class MatchServerManagerSupervisorTests
             Instances            = 2,
             WarmInstancesTarget  = 2,
             Gateway              = "kongor.net",
+            MasterServer         = masterServer,
             Location             = "EU",
             ServerNamePrefix     = "KONGOR ARENA",
             UseProxy             = false,

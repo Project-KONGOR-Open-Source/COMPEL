@@ -1,7 +1,7 @@
 namespace COMPEL.Tests.Services.Supervision;
 
 /// <summary>
-///     Verifies the command line built for the match server manager: the flag set the legacy COMPEL relied on, the new re-authentication frequency, the upper-casing of the server location, the quoting the "-execute" payload requires to survive on both platforms, and the surviving match servers passed on.
+///     Verifies the command line built for the match server manager: the flag set the legacy COMPEL relied on, the new re-authentication frequency, the upper-casing of the server location, the quoting the "-execute" payload requires to survive on both platforms, the surviving match servers passed on, and the switch that turns HTTPS on.
 /// </summary>
 public sealed class ManagerArgumentsTests
 {
@@ -26,7 +26,86 @@ public sealed class ManagerArgumentsTests
     {
         MatchServerManagerOptions options = SampleOptions();
 
-        return ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, survivors);
+        return ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, ArtefactsDirectory, survivors);
+    }
+
+    // Every Argument Of A Master Server Reached Over Plain HTTP, Written Out In Full So That None Can Change Unnoticed
+    private static string[] PlainHTTPArguments(string hostAndPort) =>
+    [
+        "-manager",
+        "-noconfig",
+        "-mod", "base;game;KONGOR/configuration;KONGOR/updates;KONGOR/extensions;server-manager",
+        "-config", '"' + ArtefactsDirectory + '"',
+        "-execute", '"' + string.Join(';',
+            "Set man_port 1135",
+            @"Set man_masterLogin KONGOR\:",
+            "Set man_masterPassword secret",
+            "Set man_numSlaveAccounts 2",
+            "Set man_startServerPort 11235",
+            "Set man_endServerPort 11236",
+            "Set man_voiceProxyStartPort 11435",
+            "Set man_voiceProxyEndPort 11436",
+            "Set man_maxServers 2",
+            "Set man_idleTarget 2",
+            "Set man_enableProxy true",
+            "Set man_broadcastSlaves true",
+            "Set man_autoServersPerCPU 1",
+            @"Set man_allowCPUs 0\,1",
+            "Set man_reauthFrequency 30000",
+            "Set man_uploadToS3OnDemand 1",
+            "Set man_uploadToCDNOnDemand 0",
+            @"Set svr_name KONGOR\ ARENA",
+            "Set svr_location EU",
+            @"Set svr_ip 1\.2\.3\.4",
+            @"Set host_affinity \-1",
+            "Set upd_checkForUpdates false",
+            "Set svr_port 21234") + '"',
+        "-masterserver", hostAndPort,
+        "-ascensionserver", hostAndPort,
+        "-controlplane"
+    ];
+
+    private static string[] BuildFor(string masterServer, params int[] survivors)
+    {
+        MatchServerManagerOptions options = SampleOptions();
+        options.MasterServer = masterServer;
+
+        AddressResolver resolver = new (Options.Create(options), NullLogger<AddressResolver>.Instance);
+
+        return ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", resolver.MasterServerHostAndPort, resolver.MasterServerUsesHTTPS, ArtefactsDirectory, survivors);
+    }
+
+    [Test]
+    [Arguments("api.kongor.net", "api.kongor.net")]
+    [Arguments("localhost:5555", "localhost:5555")]
+    [Arguments("192.168.0.10:5555", "192.168.0.10:5555")]
+    [Arguments("http://localhost:5555", "localhost:5555")]
+    public async Task A_Master_Server_Without_HTTPS_Gives_Exactly_The_Plain_HTTP_Arguments(string masterServer, string hostAndPort)
+    {
+        string[] arguments = BuildFor(masterServer);
+
+        await Assert.That(string.Join('\n', arguments)).IsEqualTo(string.Join('\n', PlainHTTPArguments(hostAndPort)));
+    }
+
+    [Test]
+    [Arguments("https://api.kongor.net", "api.kongor.net")]
+    [Arguments("HTTPS://host:5558", "host:5558")]
+    public async Task A_Master_Server_With_HTTPS_Adds_Only_The_HTTPS_Switch(string masterServer, string hostAndPort)
+    {
+        string[] arguments = BuildFor(masterServer);
+        string[] expected = [.. PlainHTTPArguments(hostAndPort)[..^1], "-https", "-controlplane"];
+
+        await Assert.That(string.Join('\n', arguments)).IsEqualTo(string.Join('\n', expected));
+    }
+
+    [Test]
+    [Arguments("api.kongor.net")]
+    [Arguments("http://localhost:5555")]
+    [Arguments("https://api.kongor.net")]
+    [Arguments("HTTPS://host:5558")]
+    public async Task No_Argument_Holds_A_Scheme(string masterServer)
+    {
+        await Assert.That(BuildFor(masterServer).Where(argument => argument.Contains("://"))).IsEmpty();
     }
 
     [Test]
@@ -97,7 +176,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.Location = "eu";
 
-        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, ArtefactsDirectory, []));
 
         await Assert.That(joined.Contains("Set svr_location EU")).IsTrue();
     }
@@ -124,7 +203,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.ServerNamePrefix = "My Server Name";
 
-        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, ArtefactsDirectory, []));
 
         using (Assert.Multiple())
         {
@@ -139,7 +218,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.Password = @"abc\";
 
-        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []);
+        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, ArtefactsDirectory, []);
         string payload = arguments[Array.IndexOf(arguments, "-execute") + 1];
 
         using (Assert.Multiple())
@@ -187,7 +266,7 @@ public sealed class ManagerArgumentsTests
         MatchServerManagerOptions options = SampleOptions();
         options.Processors = ManagerArguments.AllowedProcessors([0xF0]);
 
-        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory, []));
+        string joined = string.Join(' ', ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, ArtefactsDirectory, []));
 
         using (Assert.Multiple())
         {
@@ -220,7 +299,7 @@ public sealed class ManagerArgumentsTests
         options.RuntimeArtefactsPath = runtime;
 
         string directory = new ArtefactsLocator(Options.Create(options)).ArtefactsDirectory;
-        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", directory, []);
+        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, directory, []);
 
         await Assert.That(arguments[Array.IndexOf(arguments, "-config") + 1]).IsEqualTo('"' + expected + '"');
     }
@@ -230,7 +309,7 @@ public sealed class ManagerArgumentsTests
     {
         MatchServerManagerOptions options = SampleOptions();
 
-        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", ArtefactsDirectory + Path.DirectorySeparatorChar, []);
+        string[] arguments = ManagerArguments.Build(options, new PortPlan(options), "1.2.3.4", "api.kongor.net", false, ArtefactsDirectory + Path.DirectorySeparatorChar, []);
 
         await Assert.That(arguments[Array.IndexOf(arguments, "-config") + 1]).IsEqualTo('"' + ArtefactsDirectory + '"');
     }
@@ -243,6 +322,14 @@ public sealed class ManagerArgumentsTests
         string[] flags = arguments.Where(argument => argument.StartsWith('-')).ToArray();
 
         await Assert.That(string.Join(' ', flags)).IsEqualTo("-manager -noconfig -mod -config -execute -masterserver -ascensionserver -survivors -controlplane");
+    }
+
+    [Test]
+    public async Task The_HTTPS_Switch_Follows_The_Addresses()
+    {
+        string[] flags = BuildFor("https://api.kongor.net", 101, 202).Where(argument => argument.StartsWith('-')).ToArray();
+
+        await Assert.That(string.Join(' ', flags)).IsEqualTo("-manager -noconfig -mod -config -execute -masterserver -ascensionserver -https -survivors -controlplane");
     }
 
     [Test]
