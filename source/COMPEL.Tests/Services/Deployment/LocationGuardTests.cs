@@ -1,7 +1,8 @@
 namespace COMPEL.Tests.Services.Deployment;
 
 /// <summary>
-///     Verifies the foreign-entry enumeration and the display capping used by the location guard.
+///     Verifies the location guard's assessment of a directory by its contents, and the foreign-entry enumeration and the display capping it uses.
+///     A test build is a development build, whose location is never assessed, so the tests assess the contents of a directory directly.
 /// </summary>
 public sealed class LocationGuardTests
 {
@@ -12,6 +13,70 @@ public sealed class LocationGuardTests
         Directory.CreateDirectory(directory);
 
         return directory;
+    }
+
+    private static void WriteFile(string directory, string relativePath)
+    {
+        FileInfo file = new (Path.Combine(directory, relativePath));
+
+        file.Directory?.Create();
+
+        File.WriteAllText(file.FullName, string.Empty);
+    }
+
+    [Test]
+    public async Task An_Existing_Installation_Is_Safe()
+    {
+        string directory = CreateTemporaryDirectory();
+
+        try
+        {
+            WriteFile(directory, HeroesOfNewerthExecutable.FileName);
+            WriteFile(directory, "game/resources0.s2z");
+
+            LocationGuard.Result result = LocationGuard.AssessDirectoryContents(directory);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(result.Verdict).IsEqualTo(LocationSafetyVerdict.Safe);
+                await Assert.That(result.Reason).Contains(HeroesOfNewerthExecutable.FileName);
+                await Assert.That(result.ForeignEntries.Count).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_Fresh_Deployment_Is_Safe_And_One_With_A_Foreign_File_Is_Unsafe()
+    {
+        string directory = CreateTemporaryDirectory();
+
+        try
+        {
+            WriteFile(directory, DeploymentManifest.ApplicationExecutableFileName);
+
+            LocationSafetyVerdict freshDeployment = LocationGuard.AssessDirectoryContents(directory).Verdict;
+
+            WriteFile(directory, "holiday-photos.zip");
+
+            LocationGuard.Result withForeignFile = LocationGuard.AssessDirectoryContents(directory);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(freshDeployment).IsEqualTo(LocationSafetyVerdict.Safe);
+                await Assert.That(withForeignFile.Verdict).IsEqualTo(LocationSafetyVerdict.Unsafe);
+                await Assert.That(string.Join(", ", withForeignFile.ForeignEntries)).IsEqualTo("holiday-photos.zip");
+            }
+        }
+
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Test]

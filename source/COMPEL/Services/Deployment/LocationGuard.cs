@@ -46,6 +46,14 @@ public static class LocationGuard
         if (DeploymentManifest.IsDevelopmentBuild)
             return new Result(LocationSafetyVerdict.DevelopmentEnvironment, "Development Environment Detected", []);
 
+        return AssessDirectoryContents(directory);
+    }
+
+    /// <summary>
+    ///     Evaluates the supplied directory as a release build does, by its contents alone.
+    /// </summary>
+    internal static Result AssessDirectoryContents(string directory)
+    {
         string gameExecutableName = HeroesOfNewerthExecutable.FileName;
 
         if (File.Exists(Path.Combine(directory, gameExecutableName)))
