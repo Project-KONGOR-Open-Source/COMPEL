@@ -25,6 +25,26 @@ internal static class StandInPrograms
     internal static void Write(string path, string contents)
         => Run("/bin/sh", ["-c", "printf '%s' \"$1\" > \"$2\"", "sh", contents, path]);
 
+    /// <summary>
+    ///     Deletes <paramref name="directory"/> once the programs in it have ended.
+    ///     Windows can hold a program's file for a moment after its process has ended, and refuses to delete it until then, so the deletion is repeated until it succeeds.
+    /// </summary>
+    internal static async Task DeleteDirectory(string directory)
+    {
+        for (int attempt = 1; Directory.Exists(directory); attempt++)
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+
+            catch (UnauthorizedAccessException) when (attempt < 50)
+            {
+                await Task.Delay(100);
+            }
+        }
+    }
+
     private static void Run(string program, IEnumerable<string> arguments)
     {
         using Process process = Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = false }) ?? throw new InvalidOperationException($@"""{program}"" Could Not Be Started");

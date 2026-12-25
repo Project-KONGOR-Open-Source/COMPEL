@@ -68,7 +68,7 @@ public sealed class InstallationProcessesTests
             await thisProcess.WaitForExitAsync();
             await otherProcess.WaitForExitAsync();
 
-            Directory.Delete(scratch, recursive: true);
+            await StandInPrograms.DeleteDirectory(scratch);
         }
     }
 
@@ -133,7 +133,7 @@ public sealed class InstallationProcessesTests
             await process.WaitForExitAsync();
 
             Directory.Delete(link);
-            Directory.Delete(scratch, recursive: true);
+            await StandInPrograms.DeleteDirectory(scratch);
         }
     }
 }
