@@ -7,9 +7,14 @@ namespace COMPEL.Services.ContentBroker;
 public sealed record Manifest
 {
     /// <summary>
-    ///     The manifest version string.
+    ///     The version of the distribution's resources: the date on which the manifest was generated, as <c>5.YY.MM.DD</c>, because resources change independently of the binaries.
     /// </summary>
-    public required string Version { get; init; }
+    public required string VersionResources { get; init; }
+
+    /// <summary>
+    ///     The game's version, which the distribution's binaries were built with, as <c>5.YY.MM.DD</c>.
+    /// </summary>
+    public required string VersionExecutable { get; init; }
 
     /// <summary>
     ///     The algorithm used for the <see cref="ManifestEntry.Hash"/> values.
@@ -24,7 +29,7 @@ public sealed record Manifest
     public required IReadOnlyList<string> ExcludeFromSource { get; init; }
 
     /// <summary>
-    ///     Local-side glob patterns for files that must not be changed in the target directory, such as the manager's own files.
+    ///     Local-side glob patterns for files that must not be changed in the target directory, such as the match server manager's own files.
     ///     Matched files are neither overwritten by the download pass nor removed by the deletion pass.
     ///     Patterns are matched against the forward-slash relative path using gitignore-style semantics: <c>*</c> matches within a single path component, <c>**</c> matches across path separators (so <c>**/foo</c> matches <c>foo</c> at any depth including the root), <c>?</c> matches one character within a component, and every other character is literal.
     /// </summary>
@@ -37,12 +42,13 @@ public sealed record Manifest
 }
 
 /// <summary>
-///     One entry in <see cref="Manifest.Files"/>: the size in bytes and the lowercase hex hash of the file's contents.
+///     One entry in <see cref="Manifest.Files"/>: the size in bytes, the lowercase hex hash of the file's contents, and whether the file is a program, which needs the execute permission on Linux.
 /// </summary>
 public sealed record ManifestEntry
 {
     public required long Size { get; init; }
     public required string Hash { get; init; }
+    public required bool Executable { get; init; }
 }
 
 /// <summary>

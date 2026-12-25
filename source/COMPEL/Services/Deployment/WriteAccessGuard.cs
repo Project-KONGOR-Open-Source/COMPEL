@@ -40,15 +40,16 @@ public static class WriteAccessGuard
 
     /// <summary>
     ///     Returns the first directory COMPEL must be able to write to but cannot, or <see langword="null"/> when every one of them is writable.
-    ///     On Linux the match server writes its runtime artefacts to a fixed location regardless of the home directory it is given, so that location is checked as well as the installation directory.
+    ///     The match server manager and its match servers write their runtime artefacts beneath the home directory COMPEL gives them, on every platform, so that root is checked as well as the installation directory.
+    ///     A relative artefacts directory comes from a setting that the options validator rejects once the host starts, so it is not probed, which would create it beneath the working directory.
     /// </summary>
-    public static string? FindUnwritableDirectory(string installationDirectory)
+    public static string? FindUnwritableDirectory(string installationDirectory, string artefactsDirectory)
     {
         if (CanWriteTo(installationDirectory) is false)
             return installationDirectory;
 
-        if (OperatingSystem.IsLinux() && CanWriteTo(ArtefactsLocator.LinuxServerArtefactsDirectory) is false)
-            return ArtefactsLocator.LinuxServerArtefactsDirectory;
+        if (Path.IsPathFullyQualified(artefactsDirectory) && CanWriteTo(artefactsDirectory) is false)
+            return artefactsDirectory;
 
         return null;
     }

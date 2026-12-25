@@ -81,4 +81,30 @@ public sealed class LoggerTests
             File.Delete(path);
         }
     }
+
+    [Test]
+    public async Task A_Logger_That_Opens_No_Session_Writes_Only_Its_Entries()
+    {
+        string path = TemporaryLogPath();
+
+        try
+        {
+            Logger logger = new (path, opensSession: false);
+
+            logger.Log(LogCategory.Sentry, "The Uptime Sentry Service Is Starting COMPEL Again After It Ended With Exit Code 134");
+
+            string[] lines = await File.ReadAllLinesAsync(path);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(lines.Length).IsEqualTo(1);
+                await Assert.That(Regex.IsMatch(lines[^1], @"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+[+-]\d{2}:\d{2}\] \[SENTRY_____\] The Uptime Sentry Service Is Starting COMPEL Again After It Ended With Exit Code 134$")).IsTrue();
+            }
+        }
+
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

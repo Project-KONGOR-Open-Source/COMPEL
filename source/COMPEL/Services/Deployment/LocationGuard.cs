@@ -37,7 +37,7 @@ public static class LocationGuard
     /// <summary>
     ///     Evaluates the supplied directory against the safety criteria, in order:
     ///     1) Development build → DEVELOPMENT ENVIRONMENT. The application is allowed to run, but operations that modify the directory are skipped.
-    ///     2) Heroes Of Newerth match server executable present at the top level → SAFE. The directory is an existing installation.
+    ///     2) <see cref="DeploymentManifest.MarkerFile"/>, or otherwise <see cref="DeploymentManifest.MarkerFileFallback"/>, present → SAFE. The directory is an existing installation.
     ///     3) The directory contains only the COMPEL distribution files and ignored runtime artefacts → SAFE. The directory is a fresh deployment ready for first-time synchronisation.
     ///     4) Otherwise → UNSAFE. The directory contains foreign content that the synchronisation process would put at risk.
     /// </summary>
@@ -46,10 +46,19 @@ public static class LocationGuard
         if (DeploymentManifest.IsDevelopmentBuild)
             return new Result(LocationSafetyVerdict.DevelopmentEnvironment, "Development Environment Detected", []);
 
-        string gameExecutableName = HeroesOfNewerthExecutable.FileName;
+        return AssessDirectoryContents(directory);
+    }
 
-        if (File.Exists(Path.Combine(directory, gameExecutableName)))
-            return new Result(LocationSafetyVerdict.Safe, $@"Heroes Of Newerth Directory (""{gameExecutableName}"" Is Present)", []);
+    /// <summary>
+    ///     Evaluates the supplied directory as a release build does, by its contents alone.
+    /// </summary>
+    internal static Result AssessDirectoryContents(string directory)
+    {
+        foreach (string markerFile in (string[]) [ DeploymentManifest.MarkerFile, DeploymentManifest.MarkerFileFallback ])
+        {
+            if (File.Exists(Path.Combine(directory, markerFile)))
+                return new Result(LocationSafetyVerdict.Safe, $@"Heroes Of Newerth Directory (""{markerFile}"" Is Present)", []);
+        }
 
         IReadOnlyList<string> foreignEntries = EnumerateForeignEntries(directory);
 

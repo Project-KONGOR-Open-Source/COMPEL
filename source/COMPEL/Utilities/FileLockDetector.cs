@@ -63,9 +63,6 @@ public static class FileLockDetector
         if (OperatingSystem.IsLinux())
             return GetLockingProcessesLinux(filePath);
 
-        if (OperatingSystem.IsMacOS())
-            return GetLockingProcessesMacOS(filePath);
-
         return new List<FileLockingProcess>();
     }
 
@@ -140,17 +137,8 @@ public static class FileLockDetector
 
             try
             {
-                foreach (string fileDescriptor in Directory.EnumerateFileSystemEntries($"/proc/{processID}/fd"))
-                {
-                    FileSystemInfo? target = File.ResolveLinkTarget(fileDescriptor, returnFinalTarget: false);
-
-                    if (target is not null && string.Equals(target.FullName, filePath, StringComparison.Ordinal))
-                    {
-                        processes.Add(new FileLockingProcess(processID, ReadLinuxProcessName(processID)));
-
-                        break;
-                    }
-                }
+                if (HoldsFile(Directory.EnumerateFileSystemEntries($"/proc/{processID}/fd"), filePath))
+                    processes.Add(new FileLockingProcess(processID, ReadLinuxProcessName(processID)));
             }
 
             catch
@@ -160,6 +148,26 @@ public static class FileLockDetector
         }
 
         return processes;
+    }
+
+    /// <summary>
+    ///     Whether one of <paramref name="fileDescriptors"/>, the links under a process's "/proc/&lt;pid&gt;/fd", leads to <paramref name="filePath"/>.
+    /// </summary>
+    internal static bool HoldsFile(IEnumerable<string> fileDescriptors, string filePath)
+    {
+        foreach (string fileDescriptor in fileDescriptors)
+        {
+            FileSystemInfo? target;
+
+            // A Busy Process Can Close A Descriptor Between Its Listing And Its Reading, Which Says Nothing About The Others
+            try { target = File.ResolveLinkTarget(fileDescriptor, returnFinalTarget: false); }
+            catch (IOException) { continue; }
+
+            if (target is not null && string.Equals(target.FullName, filePath, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     private static string ReadLinuxProcessName(int processID)
@@ -174,57 +182,5 @@ public static class FileLockDetector
         {
             return "Unknown Process";
         }
-    }
-
-    private static List<FileLockingProcess> GetLockingProcessesMacOS(string filePath)
-    {
-        List<FileLockingProcess> processes = new List<FileLockingProcess>();
-
-        try
-        {
-            // macOS Has No "procfs", But "lsof" Ships As Part Of The Base System On Every Release, So It Is A Reliable In-Box Source
-            ProcessStartInfo startInfo = new ProcessStartInfo
-            {
-                FileName = "lsof",
-                Arguments = $@"-F pcn -- ""{filePath}""",
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-
-            using Process? process = Process.Start(startInfo);
-
-            if (process is not null)
-            {
-                string output = process.StandardOutput.ReadToEnd();
-                process.WaitForExit();
-
-                // "lsof -F" Emits One Field Per Line, Each Prefixed With A Type Character: "p" For The Process ID And "c" For The Command Name
-                int currentProcessID = 0;
-
-                foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    char fieldType = line[0];
-                    string fieldValue = line[1..];
-
-                    if (fieldType is 'p' && int.TryParse(fieldValue, out int parsedProcessID))
-                    {
-                        currentProcessID = parsedProcessID;
-                    }
-
-                    else if (fieldType is 'c' && currentProcessID is not 0)
-                    {
-                        processes.Add(new FileLockingProcess(currentProcessID, fieldValue));
-                    }
-                }
-            }
-        }
-
-        catch
-        {
-            // Swallowed Deliberately: Permissions Might Be Insufficient To Inspect Processes Owned By Another User
-        }
-
-        return processes;
     }
 }

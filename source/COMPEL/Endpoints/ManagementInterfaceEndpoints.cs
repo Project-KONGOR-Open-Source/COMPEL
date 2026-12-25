@@ -1,11 +1,11 @@
 namespace COMPEL.Endpoints;
 
 /// <summary>
-///     Maps the HTTP control plane: an anonymous latency probe plus the bearer-token-protected management endpoints that NEXUS and host operators use to query status and drive lifecycle actions.
+///     Maps the HTTP management interface: an anonymous latency probe plus the bearer-token-protected management endpoints that the master server and host operators use to query status and drive lifecycle actions.
 /// </summary>
-public static class ControlPlaneEndpoints
+public static class ManagementInterfaceEndpoints
 {
-    public static WebApplication MapControlPlaneEndpoints(this WebApplication application)
+    public static WebApplication MapManagementInterfaceEndpoints(this WebApplication application)
     {
         long startTicks = Environment.TickCount64;
 
@@ -15,7 +15,7 @@ public static class ControlPlaneEndpoints
 
         management.AddEndpointFilter(async (context, next) =>
         {
-            IResult? failure = ControlPlaneAuthentication.Validate(context.HttpContext);
+            IResult? failure = ManagementInterfaceAuthentication.Validate(context.HttpContext);
 
             return failure is not null ? failure : await next(context);
         });
@@ -35,7 +35,8 @@ public static class ControlPlaneEndpoints
                 PublicGameEnd:    ports.PublicGameEnd,
                 PublicVoiceStart: ports.PublicVoiceStart,
                 PublicVoiceEnd:   ports.PublicVoiceEnd,
-                PingPort:         ports.PingPort
+                PingPort:         ports.PingPort,
+                ManagerPort:      ports.ManagerPort
             );
 
             StatusResponse status = new
@@ -63,20 +64,17 @@ public static class ControlPlaneEndpoints
             return TypedResults.Ok(status);
         });
 
-        management.MapPost("/sync", IResult (DistributionSynchronisationService distribution, MatchServerManagerSupervisor supervisor, IHostApplicationLifetime lifetime) =>
+        management.MapPost("/sync", async Task<IResult> (MatchServerManagerSupervisor supervisor, IInstallationProcesses installationProcesses, CancellationToken cancellationToken) =>
         {
-            // Synchronising Rewrites The Installation Directory The Manager Runs From
-            // Doing So While The Manager Is Running Would Delete Or Overwrite Files The Live Servers Hold Open (A Sharing Violation On Windows, A Replaced Inode On Linux), So The Manager Must Be Stopped First
-            // Checking The Desired State (Not Just The Live State) Also Rejects The Request When The Manager Has Merely Crashed And The Supervisor Is About To Relaunch It
-            if (supervisor.IsRunning || supervisor.DesiredRunning)
-                return TypedResults.Conflict(new ActionResponse("sync", false, @"The Match Server Manager Must Be Stopped Via ""/instances/stop"" Before Synchronising"));
-
+            // Synchronising Rewrites The Installation Directory The Match Server Manager Runs From
+            // Doing So While The Match Server Manager Is Running Would Delete Or Overwrite Files The Live Servers Hold Open (A Sharing Violation On Windows, A Replaced Inode On Linux), So The Match Server Manager Must Be Stopped First
+            // Checking The Desired State (Not Just The Live State) Also Rejects The Request When The Match Server Manager Has Merely Crashed And The Supervisor Is About To Relaunch It
+            // Match Servers Still Running Hold The Same Files, Even After Their Match Server Manager Has Crashed And Until The Stop Has Ended Them
             // Synchronisation Can Take A While, So It Runs In The Background; The Result Is Observable Via "/status"
-            _ = Task.Run(async () =>
-            {
-                try { await distribution.SynchroniseNow(lifetime.ApplicationStopping).ConfigureAwait(false); }
-                catch { /* The Outcome Is Recorded On The Service's State And The Failure Is Logged Within */ }
-            });
+            bool begun = await supervisor.BeginSynchronisation(() => RefusesSynchronisation(supervisor.IsRunning, supervisor.DesiredRunning, installationProcesses), cancellationToken);
+
+            if (begun is false)
+                return TypedResults.Conflict(new ActionResponse("sync", false, @"The Match Server Manager Must Be Stopped Via ""/instances/stop"" Before Synchronising"));
 
             return TypedResults.Ok(new ActionResponse("sync", true, "Synchronisation Started"));
         });
@@ -117,4 +115,10 @@ public static class ControlPlaneEndpoints
 
         return application;
     }
+
+    /// <summary>
+    ///     Whether "/sync" is refused, which it is until the match server manager is stopped and meant to stay stopped, and no process of its installation runs.
+    /// </summary>
+    internal static bool RefusesSynchronisation(bool managerRunning, bool managerDesiredRunning, IInstallationProcesses installationProcesses)
+        => managerRunning || managerDesiredRunning || installationProcesses.List().Count > 0;
 }
